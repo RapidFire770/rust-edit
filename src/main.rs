@@ -3621,7 +3621,7 @@ fn handle_panel_key(key: &crossterm::event::KeyEvent, app: &mut App) {
         KeyCode::Down | KeyCode::Char('j') => app.nudge_focused_list(1),
         KeyCode::Enter => {
             app.activate_focused_list();
-            if app.idun {
+            if app.idun && app.panel_focus.is_none() {
                 app.close_side(side);
             }
         }
@@ -3892,6 +3892,7 @@ fn ui(f: &mut Frame, app: &mut App) {
             app.current_theme(),
             &app.info_popup_title,
             &app.word_count_text,
+            app.idun,
         );
     }
 
@@ -5075,6 +5076,51 @@ mod popup_mouse_focus_tests {
         assert_eq!(app.active_buffer().cursor, 3);
         assert!(app.left_panel.is_none());
         assert!(app.panel_focus.is_none());
+    }
+
+    #[test]
+    fn idun_panel_enter_on_a_folder_keeps_the_list_open() {
+        use crate::ui::side_panel::{PanelKind, Side};
+        let root = std::env::temp_dir().join(format!(
+            "rust-edit-idun-folder-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let mut app = App::new(&[], true);
+        app.header_width.set(80);
+        app.open_project_at(&root).unwrap();
+        assert_eq!(app.left_panel, Some(PanelKind::Project));
+        let src = app
+            .project_flat_rows()
+            .iter()
+            .position(|row| row.name == "src")
+            .unwrap();
+        app.project_nav.selected = src;
+        let enter = crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        handle_panel_key(&enter, &mut app);
+        assert_eq!(app.left_panel, Some(PanelKind::Project));
+        assert_eq!(app.panel_focus, Some(Side::Left));
+        assert!(app
+            .project_flat_rows()
+            .iter()
+            .any(|row| row.name == "main.rs"));
+
+        let file = app
+            .project_flat_rows()
+            .iter()
+            .position(|row| row.name == "main.rs")
+            .unwrap();
+        app.project_nav.selected = file;
+        handle_panel_key(&enter, &mut app);
+        assert!(app.left_panel.is_none());
+        assert!(app.panel_focus.is_none());
+        assert!(app.active_buffer().text().contains("fn main"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

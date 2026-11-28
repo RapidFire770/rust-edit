@@ -2027,21 +2027,25 @@ impl App {
         let words = text.split_whitespace().count();
         let chars = text.chars().count();
         let lines = buf.line_count();
-        let mut info = format!("Words: {}\nCharacters: {}\nLines: {}", words, chars, lines);
-        if let Some(sel) = &buf.selection {
+        let selection = buf.selection.clone().map(|sel| {
             let s = sel.start.min(buf.rope.len_bytes());
             let e = sel.end.min(buf.rope.len_bytes());
             let sub = buf.rope.byte_slice(s..e).to_string();
-            let sw = sub.split_whitespace().count();
-            let sc = sub.chars().count();
-            info.push_str(&format!(
-                "\n\nSelection:\n  Words: {}\n  Characters: {}",
-                sw, sc
-            ));
-        }
+            (sub.split_whitespace().count(), sub.chars().count())
+        });
         if self.idun {
-            self.format_status = Some(info);
+            let mut line = format!("Words: {words}  Characters: {chars}  Lines: {lines}");
+            if let Some((sw, sc)) = selection {
+                line.push_str(&format!("  Selection: {sw} words, {sc} characters"));
+            }
+            self.format_status = Some(line);
             return;
+        }
+        let mut info = format!("Words: {words}\nCharacters: {chars}\nLines: {lines}");
+        if let Some((sw, sc)) = selection {
+            info.push_str(&format!(
+                "\n\nSelection:\n  Words: {sw}\n  Characters: {sc}"
+            ));
         }
         self.info_popup_title = "Word Count".into();
         self.word_count_text = info;
@@ -5251,7 +5255,14 @@ mod tests {
         assert!(!app.show_word_count);
         assert_eq!(
             app.format_status.as_deref(),
-            Some("Words: 2\nCharacters: 7\nLines: 1")
+            Some("Words: 2  Characters: 7  Lines: 1")
+        );
+
+        app.active_buffer_mut().selection = Some(0..3);
+        app.compute_and_show_word_count();
+        assert_eq!(
+            app.format_status.as_deref(),
+            Some("Words: 2  Characters: 7  Lines: 1  Selection: 1 words, 3 characters")
         );
     }
 

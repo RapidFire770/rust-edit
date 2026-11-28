@@ -10,19 +10,10 @@ use ratatui::Frame;
 
 use crate::theme::Theme;
 
-pub fn render(f: &mut Frame, area: Rect, theme: &Theme, title: &str, text: &str) {
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .style(theme.editor_bg_style());
-
-    let lines: Vec<Line> = text.lines().map(|l| Line::from(l.to_string())).collect();
-
-    let para = Paragraph::new(lines)
-        .block(block)
-        .wrap(Wrap { trim: false })
-        .style(Style::default().fg(Color::from(&theme.editor_fg)));
-
+fn info_popup_rect(area: Rect, text: &str, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
     let w = (longest.saturating_add(4).clamp(40, 72) as u16).min(area.width);
     let inner_w = (w.saturating_sub(2) as usize).max(1);
@@ -40,8 +31,36 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, title: &str, text: &str)
     let h = (visual_rows as u16 + 4).min(20);
     let x = (area.width.saturating_sub(w)) / 2;
     let y = (area.height.saturating_sub(h)) / 2;
-    let popup = Rect::new(x, y, w.min(area.width), h.min(area.height));
+    Rect::new(x, y, w.min(area.width), h.min(area.height))
+}
+
+pub fn render(f: &mut Frame, area: Rect, theme: &Theme, title: &str, text: &str, idun: bool) {
+    let block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .style(theme.editor_bg_style());
+
+    let lines: Vec<Line> = text.lines().map(|l| Line::from(l.to_string())).collect();
+
+    let para = Paragraph::new(lines)
+        .block(block)
+        .wrap(Wrap { trim: false })
+        .style(Style::default().fg(Color::from(&theme.editor_fg)));
+
+    let popup = info_popup_rect(area, text, idun);
 
     f.render_widget(ratatui::widgets::Clear, popup);
     f.render_widget(para, popup);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idun_info_popup_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(info_popup_rect(area, "rustfmt failed", true), area);
+        assert_ne!(info_popup_rect(area, "rustfmt failed", false), area);
+    }
 }
