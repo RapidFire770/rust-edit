@@ -143,6 +143,8 @@ fn main() -> Result<()> {
 const BLINK_INTERVAL: Duration = Duration::from_millis(533);
 /// Long poll when the cursor is hidden.
 const IDLE_POLL: Duration = Duration::from_secs(3600);
+/// A lone Esc (Commodore ←) is flushed after this, not after `IDLE_POLL`.
+const ESC_HOLD: Duration = Duration::from_millis(50);
 /// Max wait between disk-stamp checks when any buffer has a path.
 const DISK_POLL: Duration = Duration::from_millis(500);
 
@@ -643,7 +645,14 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
             let timed_out = if app.idun {
                 // Bytes only. `event::poll` / `event::read` would take the same
                 // stdin and drop a lowercase arrow before `read_stdin_byte`.
-                if stdin_is_ready(poll_timeout)? {
+                // A two-byte arrow prefix keeps `poll_timeout`. Only a lone Esc
+                // is capped, so ← can close a dialog before the idle poll.
+                let idun_timeout = if input.held == [0x1b] {
+                    poll_timeout.min(ESC_HOLD)
+                } else {
+                    poll_timeout
+                };
+                if stdin_is_ready(idun_timeout)? {
                     let byte = read_stdin_byte()?;
                     events.extend(input.push(byte).into_iter().map(Event::Key));
                     while stdin_is_ready(Duration::ZERO)? {
