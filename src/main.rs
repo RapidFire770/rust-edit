@@ -292,13 +292,13 @@ fn term_area() -> Rect {
 }
 
 fn apply_help_scroll(app: &mut App, delta: i32) {
-    let popup = popups::help::help_rect(term_area());
+    let popup = popups::help::help_rect(term_area(), app.idun);
     let next = (app.help_content_scroll.0 as i32 + delta).max(0) as u16;
     app.help_content_scroll.0 = popups::help::clamp_help_scroll(next, app.help_tab, popup);
 }
 
 fn apply_help_scrollbar_at(app: &mut App, y: u16) {
-    let popup = popups::help::help_rect(term_area());
+    let popup = popups::help::help_rect(term_area(), app.idun);
     let sb = popups::help::help_scrollbar_rect(popup);
     let bar = popups::help::help_overflow_bar(app.help_tab, popup, app.help_content_scroll.0);
     if let Some(pos) = bar.target_for_row(y, sb) {
@@ -323,7 +323,7 @@ fn apply_themes_role_scrollbar_at(app: &mut App, y: u16) {
 }
 
 fn apply_browser_scrollbar_at(app: &mut App, y: u16) {
-    let popup = popups::file_browser::file_browser_rect(term_area());
+    let popup = popups::file_browser::file_browser_rect(term_area(), app.idun);
     let reserve = app.browser_origin_is_save;
     let sb = popups::file_browser::list_scrollbar_rect(popup, reserve);
     let bar = popups::file_browser::list_overflow_bar(
@@ -744,7 +744,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                         }
                     }
                     WheelTarget::Dictionary => {
-                        let viewport = dictionary_viewport();
+                        let viewport = dictionary_viewport(app);
                         app.dictionary_wheel(wheel_delta as i32, viewport);
                     }
                     WheelTarget::Swallow => {}
@@ -1372,7 +1372,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
 
     match app.popup_focus() {
         Some(PopupFocus::ProjectFolder) => {
-            let popup = popups::file_browser::file_browser_rect(term_area);
+            let popup = popups::file_browser::file_browser_rect(term_area, app.idun);
             let in_popup_x =
                 x as usize >= popup.x as usize && (x as usize) < (popup.x + popup.width) as usize;
             if let Some(state) = app.project_picker.as_mut() {
@@ -1381,13 +1381,13 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
                 // Hover steals the selection like the file browser: the button
                 // highlight stays put when the mouse leaves the button row.
                 if let Some(idx) =
-                    popups::project_folder::footer_button_at(x, y, term_area, state.mode)
+                    popups::project_folder::footer_button_at(x, y, term_area, state.mode, app.idun)
                 {
                     state.button = idx;
                     state.row_hover = None;
                 } else {
                     state.row_hover = if in_popup_x {
-                        popups::project_folder::list_row_at(y, term_area, state.selected)
+                        popups::project_folder::list_row_at(y, term_area, state.selected, app.idun)
                             .filter(|&i| i < state.entries.len())
                     } else {
                         None
@@ -1401,7 +1401,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
             }
         }
         Some(PopupFocus::FileDialog) => {
-            let popup = popups::file_dialog::file_dialog_rect(term_area);
+            let popup = popups::file_dialog::file_dialog_rect(term_area, app.idun);
             let btn_y = popups::file_dialog::file_dialog_button_row(popup) as usize;
 
             if y as usize == btn_y {
@@ -1422,7 +1422,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
             }
         }
         Some(PopupFocus::FileBrowser) => {
-            let popup = popups::file_browser::file_browser_rect(term_area);
+            let popup = popups::file_browser::file_browser_rect(term_area, app.idun);
             let btn_y = popups::file_browser::footer_button_row(popup) as usize;
             let name_y = popups::file_browser::filename_row(popup) as usize;
             // Horizontal bounds of the popup. The list/Name hit-tests below check
@@ -1480,7 +1480,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
             }
         }
         Some(PopupFocus::Reload) => {
-            let popup = popups::reload::reload_rect(term_area, &app.reload_message);
+            let popup = popups::reload::reload_rect(term_area, &app.reload_message, app.idun);
             let btn_y = popups::reload::button_row_y(popup) as usize;
             if y as usize == btn_y {
                 let labels = popups::reload::button_labels();
@@ -1494,7 +1494,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
         }
         Some(PopupFocus::Confirm) => {
             let msg = app.confirm_message.clone();
-            let popup = popups::confirm::confirm_rect(term_area, &msg);
+            let popup = popups::confirm::confirm_rect(term_area, &msg, app.idun);
             let btn_y = popups::confirm::confirm_button_row(popup) as usize;
 
             if y as usize == btn_y {
@@ -1511,7 +1511,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
             }
         }
         Some(PopupFocus::Configure) => {
-            let popup = popups::configure::configure_rect(term_area);
+            let popup = popups::configure::configure_rect(term_area, app.idun);
             let row_ys = popups::configure::row_ys(popup);
             if y >= popup.y
                 && y < popup.y + popup.height
@@ -1544,7 +1544,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
                 .as_ref()
                 .map(|state| state.suggestions.clone())
                 .unwrap_or_default();
-            match popups::spelling::hit_test(term_area, &suggestions, x, y) {
+            match popups::spelling::hit_test(term_area, &suggestions, x, y, app.idun) {
                 popups::spelling::SpellingHit::Suggestion(index) => {
                     if let Some(state) = app.spelling.as_mut() {
                         state.row_hover = Some(index);
@@ -1648,7 +1648,7 @@ fn idun_ctrl(app: &mut App, code: KeyCode) -> bool {
 fn handle_reload_click(x: usize, y: usize, app: &mut App) {
     let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_area = Rect::new(0, 0, tw, th);
-    let popup = popups::reload::reload_rect(term_area, &app.reload_message);
+    let popup = popups::reload::reload_rect(term_area, &app.reload_message, app.idun);
     if x >= popup.x as usize
         && x < (popup.x + popup.width) as usize
         && y >= popup.y as usize
@@ -1674,7 +1674,7 @@ fn handle_confirm_click(x: usize, y: usize, app: &mut App) {
     let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_area = Rect::new(0, 0, tw, th);
     let msg = app.confirm_message.clone();
-    let popup = popups::confirm::confirm_rect(term_area, &msg);
+    let popup = popups::confirm::confirm_rect(term_area, &msg, app.idun);
     if x >= popup.x as usize
         && x < (popup.x + popup.width) as usize
         && y >= popup.y as usize
@@ -1699,7 +1699,7 @@ fn handle_confirm_click(x: usize, y: usize, app: &mut App) {
 fn handle_file_browser_click(x: usize, y: usize, app: &mut App) {
     let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_area = Rect::new(0, 0, tw, th);
-    let popup = popups::file_browser::file_browser_rect(term_area);
+    let popup = popups::file_browser::file_browser_rect(term_area, app.idun);
     if x >= popup.x as usize
         && x < (popup.x + popup.width) as usize
         && y >= popup.y as usize
@@ -1761,7 +1761,7 @@ fn handle_file_browser_click(x: usize, y: usize, app: &mut App) {
 fn handle_file_dialog_click(x: usize, y: usize, app: &mut App) {
     let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_area = Rect::new(0, 0, tw, th);
-    let popup = popups::file_dialog::file_dialog_rect(term_area);
+    let popup = popups::file_dialog::file_dialog_rect(term_area, app.idun);
     if x >= popup.x as usize
         && x < (popup.x + popup.width) as usize
         && y >= popup.y as usize
@@ -1782,7 +1782,7 @@ fn handle_file_dialog_click(x: usize, y: usize, app: &mut App) {
 fn handle_configure_click(x: usize, y: usize, app: &mut App) {
     let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_area = Rect::new(0, 0, tw, th);
-    let popup = popups::configure::configure_rect(term_area);
+    let popup = popups::configure::configure_rect(term_area, app.idun);
     let in_popup = (y as u16 >= popup.y && (y as u16) < popup.y + popup.height)
         && (x as u16 >= popup.x && (x as u16) < popup.x + popup.width);
     if in_popup {
@@ -1828,7 +1828,7 @@ fn handle_configure_click(x: usize, y: usize, app: &mut App) {
 fn handle_help_click(x: usize, y: usize, app: &mut App) {
     let (h_tw, h_th) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_area = Rect::new(0, 0, h_tw, h_th);
-    let popup = popups::help::help_rect(term_area);
+    let popup = popups::help::help_rect(term_area, app.idun);
     if x >= popup.x as usize
         && x < (popup.x + popup.width) as usize
         && y >= popup.y as usize
@@ -2895,11 +2895,13 @@ fn handle_help_key(code: KeyCode, app: &mut App) {
         KeyCode::Up | KeyCode::Char('k') => apply_help_scroll(app, -1),
         KeyCode::Down | KeyCode::Char('j') => apply_help_scroll(app, 1),
         KeyCode::PageUp => {
-            let vis = popups::help::help_body_area(popups::help::help_rect(term_area())).height;
+            let vis =
+                popups::help::help_body_area(popups::help::help_rect(term_area(), app.idun)).height;
             apply_help_scroll(app, -(vis as i32).max(1));
         }
         KeyCode::PageDown => {
-            let vis = popups::help::help_body_area(popups::help::help_rect(term_area())).height;
+            let vis =
+                popups::help::help_body_area(popups::help::help_rect(term_area(), app.idun)).height;
             apply_help_scroll(app, (vis as i32).max(1));
         }
         _ => {}
@@ -3093,7 +3095,7 @@ fn handle_spelling_click(x: usize, y: usize, app: &mut App) {
         .as_ref()
         .map(|state| state.suggestions.clone())
         .unwrap_or_default();
-    match popups::spelling::hit_test(term_area, &suggestions, x as u16, y as u16) {
+    match popups::spelling::hit_test(term_area, &suggestions, x as u16, y as u16, app.idun) {
         popups::spelling::SpellingHit::Suggestion(index) => app.accept_spelling(index),
         popups::spelling::SpellingHit::Button(index) => spelling_activate_button(index, app),
         popups::spelling::SpellingHit::Outside => app.close_spelling(),
@@ -3101,12 +3103,12 @@ fn handle_spelling_click(x: usize, y: usize, app: &mut App) {
     }
 }
 
-fn dictionary_viewport() -> usize {
-    popups::dictionary::list_viewport(popups::dictionary::dictionary_rect(term_area()))
+fn dictionary_viewport(app: &App) -> usize {
+    popups::dictionary::list_viewport(popups::dictionary::dictionary_rect(term_area(), app.idun))
 }
 
 fn apply_dictionary_scrollbar_at(app: &mut App, y: u16) {
-    let popup = popups::dictionary::dictionary_rect(term_area());
+    let popup = popups::dictionary::dictionary_rect(term_area(), app.idun);
     let sb = popups::dictionary::scrollbar_rect(popup);
     let (count, scroll) = app
         .dictionary
@@ -3126,7 +3128,7 @@ fn dictionary_hover(app: &mut App, area: Rect, x: u16, y: u16) {
         .is_some_and(|state| state.editor.is_some());
     if editing {
         if let popups::dictionary::EditorHit::Button(index) =
-            popups::dictionary::editor_hit(area, x, y)
+            popups::dictionary::editor_hit(area, x, y, app.idun)
         {
             if let Some(editor) = app
                 .dictionary
@@ -3145,7 +3147,7 @@ fn dictionary_hover(app: &mut App, area: Rect, x: u16, y: u16) {
         .as_ref()
         .map(|state| (state.words.clone(), state.scroll))
         .unwrap_or_default();
-    match popups::dictionary::hit_test(area, &words, scroll, x, y) {
+    match popups::dictionary::hit_test(area, &words, scroll, x, y, app.idun) {
         popups::dictionary::DictionaryHit::Row(index)
         | popups::dictionary::DictionaryHit::Clear(index) => {
             if let Some(state) = app.dictionary.as_mut() {
@@ -3185,7 +3187,7 @@ fn handle_dictionary_list_key(code: KeyCode, app: &mut App) {
         .dictionary
         .as_ref()
         .is_some_and(|state| state.focus == DictionaryFocus::List && !state.words.is_empty());
-    let viewport = dictionary_viewport();
+    let viewport = dictionary_viewport(app);
     match code {
         KeyCode::Esc => app.close_dictionary(),
         KeyCode::Tab | KeyCode::BackTab => app.dictionary_toggle_focus(),
@@ -3209,7 +3211,7 @@ fn handle_dictionary_list_key(code: KeyCode, app: &mut App) {
         KeyCode::Char('a') => app.dictionary_begin_add(),
         KeyCode::Char('e') => app.dictionary_begin_edit(),
         KeyCode::Delete | KeyCode::Backspace => {
-            app.dictionary_remove_selected(dictionary_viewport())
+            app.dictionary_remove_selected(dictionary_viewport(app))
         }
         _ => {}
     }
@@ -3234,7 +3236,7 @@ fn handle_dictionary_editor_key(code: KeyCode, app: &mut App) {
             if cancel {
                 app.dictionary_cancel_editor();
             } else {
-                app.dictionary_commit_editor(dictionary_viewport());
+                app.dictionary_commit_editor(dictionary_viewport(app));
             }
         }
         KeyCode::Tab | KeyCode::BackTab => {
@@ -3354,10 +3356,10 @@ fn handle_dictionary_click(x: usize, y: usize, app: &mut App) {
         .as_ref()
         .and_then(|state| state.editor.clone());
     if let Some(editor) = editing {
-        match popups::dictionary::editor_hit(term_area, x as u16, y as u16) {
+        match popups::dictionary::editor_hit(term_area, x as u16, y as u16, app.idun) {
             popups::dictionary::EditorHit::Field => {
                 let field = popups::dictionary::editor_field_rect(popups::dictionary::editor_rect(
-                    term_area,
+                    term_area, app.idun,
                 ));
                 let caret = popups::dictionary::caret_from_click(
                     &editor.draft,
@@ -3376,7 +3378,7 @@ fn handle_dictionary_click(x: usize, y: usize, app: &mut App) {
                 }
             }
             popups::dictionary::EditorHit::Button(0) => {
-                app.dictionary_commit_editor(dictionary_viewport())
+                app.dictionary_commit_editor(dictionary_viewport(app))
             }
             popups::dictionary::EditorHit::Button(_) => app.dictionary_cancel_editor(),
             popups::dictionary::EditorHit::Outside => app.dictionary_cancel_editor(),
@@ -3389,7 +3391,7 @@ fn handle_dictionary_click(x: usize, y: usize, app: &mut App) {
         .as_ref()
         .map(|state| (state.words.clone(), state.scroll))
         .unwrap_or_default();
-    match popups::dictionary::hit_test(term_area, &words, scroll, x as u16, y as u16) {
+    match popups::dictionary::hit_test(term_area, &words, scroll, x as u16, y as u16, app.idun) {
         popups::dictionary::DictionaryHit::Row(index) => {
             if let Some(state) = app.dictionary.as_mut() {
                 state.selected = index;
@@ -3397,7 +3399,7 @@ fn handle_dictionary_click(x: usize, y: usize, app: &mut App) {
             }
         }
         popups::dictionary::DictionaryHit::Clear(index) => {
-            app.dictionary_remove_at(index, dictionary_viewport())
+            app.dictionary_remove_at(index, dictionary_viewport(app))
         }
         popups::dictionary::DictionaryHit::Button(index) => app.dictionary_activate_button(index),
         popups::dictionary::DictionaryHit::Scrollbar => {
@@ -3617,8 +3619,20 @@ fn handle_panel_key(key: &crossterm::event::KeyEvent, app: &mut App) {
     match key.code {
         KeyCode::Up | KeyCode::Char('k') => app.nudge_focused_list(-1),
         KeyCode::Down | KeyCode::Char('j') => app.nudge_focused_list(1),
-        KeyCode::Enter => app.activate_focused_list(),
-        KeyCode::Esc => app.panel_focus = None,
+        KeyCode::Enter => {
+            app.activate_focused_list();
+            if app.idun {
+                app.close_side(side);
+            }
+        }
+        KeyCode::Esc => {
+            if app.idun {
+                app.select_latched = false;
+                app.close_side(side);
+            } else {
+                app.panel_focus = None;
+            }
+        }
         KeyCode::Char('x') => app.close_side(side),
         KeyCode::Char('[') => app.resize_focused_panel(-1),
         KeyCode::Char(']') => app.resize_focused_panel(1),
@@ -3738,8 +3752,48 @@ fn render_side_panel(
     );
 }
 
+fn idun_popup_open(app: &App) -> bool {
+    app.popup_focus().is_some() || app.show_help || app.show_confirm || app.show_reload
+}
+
+fn idun_open_panel(
+    app: &App,
+) -> Option<(
+    crate::ui::side_panel::Side,
+    crate::ui::side_panel::PanelKind,
+)> {
+    use crate::ui::side_panel::Side;
+    if let Some(side) = app.panel_focus {
+        if let Some(kind) = app.kind_on(side) {
+            return Some((side, kind));
+        }
+    }
+    if let Some(kind) = app.left_panel {
+        return Some((Side::Left, kind));
+    }
+    app.right_panel.map(|kind| (Side::Right, kind))
+}
+
 fn ui(f: &mut Frame, app: &mut App) {
     let area = f.area();
+    if app.idun && !idun_popup_open(app) {
+        if let Some((side, kind)) = idun_open_panel(app) {
+            app.panel_focus = Some(side);
+            let full = area;
+            match side {
+                crate::ui::side_panel::Side::Left => {
+                    app.left_panel_area.set(full);
+                    app.right_panel_area.set(Rect::default());
+                }
+                crate::ui::side_panel::Side::Right => {
+                    app.right_panel_area.set(full);
+                    app.left_panel_area.set(Rect::default());
+                }
+            }
+            render_side_panel(f, app, full, side, kind);
+            return;
+        }
+    }
     let chunks = crate::ui::layout::main_layout(area);
 
     let fitted = crate::ui::side_panel::fit_panels(
@@ -3828,6 +3882,7 @@ fn ui(f: &mut Frame, app: &mut App) {
             app.current_theme(),
             app.help_tab,
             app.help_content_scroll,
+            app.idun,
         );
     }
     if app.show_word_count {
@@ -3875,7 +3930,7 @@ fn ui(f: &mut Frame, app: &mut App) {
 
     if let Some(state) = app.project_picker.as_ref() {
         let theme = app.current_theme().clone();
-        popups::project_folder::render(f, area, &theme, state);
+        popups::project_folder::render(f, area, &theme, state, app.idun);
     }
 
     if let Some(ref menu) = app.active_menu {
@@ -4298,7 +4353,7 @@ mod popup_focus_key_tests {
             })
             .collect();
         app.browser_selected = 0;
-        let popup = popups::file_browser::file_browser_rect(term_area());
+        let popup = popups::file_browser::file_browser_rect(term_area(), app.idun);
         let sb = popups::file_browser::list_scrollbar_rect(popup, false);
         assert!(popups::file_browser::list_overflow_bar(
             app.browser_entries.len(),
@@ -4336,7 +4391,7 @@ mod popup_focus_key_tests {
             })
             .collect();
         app.browser_selected = 0;
-        let popup = popups::file_browser::file_browser_rect(term_area());
+        let popup = popups::file_browser::file_browser_rect(term_area(), app.idun);
         let sb = popups::file_browser::list_scrollbar_rect(popup, false);
         let total = app.browser_entries.len();
 
@@ -4381,7 +4436,7 @@ mod popup_focus_key_tests {
         let mut app = App::new(&[], false);
         app.open_help();
         app.help_content_scroll.0 = 40;
-        let popup = popups::help::help_rect(term_area());
+        let popup = popups::help::help_rect(term_area(), app.idun);
         // "2 Languages" is popup-local x 15..26 on the tab row (popup.y + 1).
         handle_help_click((popup.x + 16) as usize, (popup.y + 1) as usize, &mut app);
         assert_eq!(app.help_tab, popups::help::HelpTab::Languages);
@@ -4530,7 +4585,7 @@ mod popup_focus_key_tests {
         ];
         app.refresh_recent();
 
-        let popup = popups::file_browser::file_browser_rect(term_area());
+        let popup = popups::file_browser::file_browser_rect(term_area(), app.idun);
         let overflowing = popups::file_browser::list_overflow_bar(
             app.browser_entries.len(),
             app.browser_selected,
@@ -4854,7 +4909,7 @@ mod popup_mouse_focus_tests {
 
         let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
         let term_area = Rect::new(0, 0, tw, th);
-        let popup = popups::reload::reload_rect(term_area, &app.reload_message);
+        let popup = popups::reload::reload_rect(term_area, &app.reload_message, app.idun);
         let labels = popups::reload::button_labels();
         let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
         let (x0, _) = ranges[0];
@@ -4873,7 +4928,7 @@ mod popup_mouse_focus_tests {
 
         let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
         let area = Rect::new(0, 0, tw, th);
-        let popup = popups::file_browser::file_browser_rect(area);
+        let popup = popups::file_browser::file_browser_rect(area, app.idun);
         let labels =
             popups::project_folder::footer_labels(popups::project_folder::PickerMode::Recent);
         let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, labels);
@@ -4901,7 +4956,7 @@ mod popup_mouse_focus_tests {
 
         let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
         let area = Rect::new(0, 0, tw, th);
-        let popup = popups::file_browser::file_browser_rect(area);
+        let popup = popups::file_browser::file_browser_rect(area, app.idun);
         let (start, _) = popups::file_browser::list_area(popup, false);
         update_hover_states(popup.x + 1, start as u16, &mut app);
         {
@@ -4991,6 +5046,47 @@ mod popup_mouse_focus_tests {
                 byte: 14,
             },
         ]
+    }
+
+    #[test]
+    fn idun_panel_covers_the_terminal_and_esc_closes_it() {
+        use crate::ui::side_panel::PanelKind;
+        let mut app = App::new(&[], true);
+        app.symbol_override = Some(sample_symbols());
+        app.toggle_symbol_list(PanelKind::Functions);
+        assert_eq!(app.left_panel, Some(PanelKind::Functions));
+        let esc = crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        handle_panel_key(&esc, &mut app);
+        assert!(app.left_panel.is_none());
+        assert!(app.panel_focus.is_none());
+    }
+
+    #[test]
+    fn idun_enter_closes_the_symbol_list() {
+        use crate::ui::side_panel::{PanelKind, Side};
+        let mut app = App::new(&[], true);
+        *app.active_buffer_mut() =
+            crate::buffer::Buffer::from_str("fn main() {}\nlet count = 1;\n", None);
+        app.symbol_override = Some(sample_symbols());
+        app.toggle_symbol_list(PanelKind::Functions);
+        assert_eq!(app.panel_focus, Some(Side::Left));
+        let enter = crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        handle_panel_key(&enter, &mut app);
+        assert_eq!(app.active_buffer().cursor, 3);
+        assert!(app.left_panel.is_none());
+        assert!(app.panel_focus.is_none());
+    }
+
+    #[test]
+    fn idun_opening_a_symbol_list_closes_the_other_side() {
+        use crate::ui::side_panel::PanelKind;
+        let mut app = App::new(&[], true);
+        app.symbol_override = Some(sample_symbols());
+        app.header_width.set(120);
+        app.toggle_symbol_list(PanelKind::Functions);
+        app.toggle_symbol_list(PanelKind::Variables);
+        assert!(app.left_panel.is_none());
+        assert_eq!(app.right_panel, Some(PanelKind::Variables));
     }
 
     #[test]
@@ -5539,7 +5635,7 @@ mod popup_mouse_focus_tests {
         // Default 80x24 terminal (crossterm::terminal::size() falls back to this
         // in tests), matching handle_configure_click's own lookup.
         let term_area = Rect::new(0, 0, 80, 24);
-        let popup = popups::configure::configure_rect(term_area);
+        let popup = popups::configure::configure_rect(term_area, app.idun);
         let (dec_x, inc_x) = popups::configure::tab_size_arrow_xs(popup);
         let row_y = popups::configure::row_ys(popup)[popups::configure::ROW_TAB_SIZE];
 

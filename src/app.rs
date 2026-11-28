@@ -608,10 +608,19 @@ impl App {
             preferred
         } else if self.kind_on(other).is_none() {
             other
+        } else if self.idun {
+            self.close_side(other);
+            preferred
         } else {
             self.format_status = Some("Both sides are in use".to_string());
             return;
         };
+        if self.idun {
+            let opposite = side.other();
+            if self.kind_on(opposite).is_some() {
+                self.close_side(opposite);
+            }
+        }
 
         let mut left = self.left_panel;
         let mut right = self.right_panel;
@@ -1001,7 +1010,7 @@ impl App {
         }
         let x = x as u16;
         let y = y as u16;
-        if outside_popup(x, y, area) {
+        if outside_popup(x, y, area, self.idun) {
             self.project_picker_cancel();
             return;
         }
@@ -1011,7 +1020,7 @@ impl App {
         let mode = state.mode;
         let selected = state.selected;
         let count = state.entries.len();
-        if let Some(index) = footer_button_at(x, y, area, mode) {
+        if let Some(index) = footer_button_at(x, y, area, mode, self.idun) {
             if let Some(state) = self.project_picker.as_mut() {
                 state.button = index;
             }
@@ -1019,18 +1028,20 @@ impl App {
             return;
         }
         if mode == PickerMode::Recent {
-            let popup = crate::ui::popups::file_browser::file_browser_rect(area);
+            let popup = crate::ui::popups::file_browser::file_browser_rect(area, self.idun);
             let (start, end) = crate::ui::popups::file_browser::list_area(popup, false);
             let body_h = end.saturating_sub(start).max(1);
             let overflowing = count > body_h;
-            if recent_x_is_clear(x, area, overflowing) {
-                if let Some(index) = list_row_at(y, area, selected).filter(|&i| i < count) {
+            if recent_x_is_clear(x, area, overflowing, self.idun) {
+                if let Some(index) =
+                    list_row_at(y, area, selected, self.idun).filter(|&i| i < count)
+                {
                     self.project_picker_remove_at(index);
                 }
                 return;
             }
         }
-        if let Some(index) = list_row_at(y, area, selected) {
+        if let Some(index) = list_row_at(y, area, selected, self.idun) {
             if index < count {
                 if let Some(state) = self.project_picker.as_mut() {
                     state.selected = index;
@@ -2027,6 +2038,10 @@ impl App {
                 "\n\nSelection:\n  Words: {}\n  Characters: {}",
                 sw, sc
             ));
+        }
+        if self.idun {
+            self.format_status = Some(info);
+            return;
         }
         self.info_popup_title = "Word Count".into();
         self.word_count_text = info;
@@ -4420,7 +4435,7 @@ mod tests {
         app.project_picker.as_mut().unwrap().selected = 2;
 
         let area = ratatui::layout::Rect::new(0, 0, 80, 24);
-        let popup = crate::ui::popups::file_browser::file_browser_rect(area);
+        let popup = crate::ui::popups::file_browser::file_browser_rect(area, app.idun);
         let (start, end) = crate::ui::popups::file_browser::list_area(popup, false);
         let count = app.project_picker.as_ref().unwrap().entries.len();
         let overflowing = count > end.saturating_sub(start).max(1);
@@ -5226,6 +5241,18 @@ mod tests {
         app.compute_and_show_word_count();
         assert_eq!(app.info_popup_title, "Word Count");
         assert_eq!(app.popup_focus(), Some(PopupFocus::WordCount));
+    }
+
+    #[test]
+    fn idun_word_count_is_a_status_line() {
+        let mut app = App::new(&[], true);
+        app.active_buffer_mut().insert("one two");
+        app.compute_and_show_word_count();
+        assert!(!app.show_word_count);
+        assert_eq!(
+            app.format_status.as_deref(),
+            Some("Words: 2\nCharacters: 7\nLines: 1")
+        );
     }
 
     #[test]

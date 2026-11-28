@@ -29,7 +29,10 @@ pub fn button_labels(is_save: bool) -> [&'static str; 3] {
 
 /// Popup width scales with the terminal: wide enough to be useful, never
 /// overflowing. Kept in one place so the render and the mouse handler agree.
-pub fn file_dialog_rect(area: Rect) -> Rect {
+pub fn file_dialog_rect(area: Rect, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     // Up to ~80% of width, clamped to a sane min/max.
     let w = (area.width * 4 / 5).clamp(50, 90);
     let h = 10u16;
@@ -55,7 +58,7 @@ pub fn render(
     app: &crate::App,
 ) {
     let title = if is_save { "Save As" } else { "Open File" };
-    let popup = file_dialog_rect(area);
+    let popup = file_dialog_rect(area, app.idun);
 
     let block = Block::default()
         .title(title)
@@ -105,4 +108,16 @@ pub fn render(
 
     f.render_widget(ratatui::widgets::Clear, popup);
     f.render_widget(para, popup);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idun_file_dialog_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(file_dialog_rect(area, true), area);
+        assert_ne!(file_dialog_rect(area, false), area);
+    }
 }

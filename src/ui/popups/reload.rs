@@ -14,7 +14,10 @@ pub fn button_labels() -> [&'static str; 3] {
 }
 
 /// Centered popup sized to the message and the three-button row.
-pub fn reload_rect(area: Rect, message: &str) -> Rect {
+pub fn reload_rect(area: Rect, message: &str, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let labels = button_labels();
     let btn_w: usize = labels.iter().map(|s| s.chars().count()).sum::<usize>()
         + 2
@@ -35,7 +38,7 @@ pub fn button_row_y(popup: Rect) -> u16 {
 }
 
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
-    let popup = reload_rect(area, &app.reload_message);
+    let popup = reload_rect(area, &app.reload_message, app.idun);
     let block = Block::default()
         .title("Reload")
         .borders(Borders::ALL)
@@ -70,5 +73,12 @@ mod tests {
     #[test]
     fn button_labels_are_reload_always_keep() {
         assert_eq!(button_labels(), ["[ Reload ]", "[ Always ]", "[ Keep ]"]);
+    }
+
+    #[test]
+    fn idun_reload_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(reload_rect(area, "changed", true), area);
+        assert_ne!(reload_rect(area, "changed", false), area);
     }
 }

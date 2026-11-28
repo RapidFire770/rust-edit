@@ -49,7 +49,10 @@ fn content_rows(count: usize) -> u16 {
     count.max(1) as u16
 }
 
-pub fn spelling_rect(area: Rect, suggestions: &[String]) -> Rect {
+pub fn spelling_rect(area: Rect, suggestions: &[String], idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let rows = content_rows(suggestions.len());
     let height = rows.saturating_add(4).min(area.height);
     let longest = suggestions
@@ -80,8 +83,8 @@ pub fn footer_y(popup: Rect, count: usize) -> u16 {
     popup.y + content_rows(count) + 2
 }
 
-pub fn hit_test(area: Rect, suggestions: &[String], x: u16, y: u16) -> SpellingHit {
-    let popup = spelling_rect(area, suggestions);
+pub fn hit_test(area: Rect, suggestions: &[String], x: u16, y: u16, idun: bool) -> SpellingHit {
+    let popup = spelling_rect(area, suggestions, idun);
     let inside = x >= popup.x
         && x < popup.x.saturating_add(popup.width)
         && y >= popup.y
@@ -128,7 +131,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let Some(state) = &app.spelling else {
         return;
     };
-    let popup = spelling_rect(area, &state.suggestions);
+    let popup = spelling_rect(area, &state.suggestions, app.idun);
     let accent = Style::default()
         .fg(Color::from(&theme.accent))
         .add_modifier(Modifier::BOLD);
@@ -181,17 +184,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn idun_spelling_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        let suggestions = vec!["the".to_string()];
+        assert_eq!(spelling_rect(area, &suggestions, true), area);
+        assert_ne!(spelling_rect(area, &suggestions, false), area);
+    }
+
+    #[test]
     fn hit_test_finds_a_suggestion_and_each_button() {
         let area = Rect::new(0, 0, 80, 24);
         let suggestions = vec!["the".to_string(), "teh".to_string()];
-        let popup = spelling_rect(area, &suggestions);
+        let popup = spelling_rect(area, &suggestions, false);
         let rows = suggestion_ys(popup, suggestions.len());
         assert_eq!(
-            hit_test(area, &suggestions, popup.x + 4, rows[0]),
+            hit_test(area, &suggestions, popup.x + 4, rows[0], false),
             SpellingHit::Suggestion(0)
         );
         assert_eq!(
-            hit_test(area, &suggestions, popup.x + 4, rows[1]),
+            hit_test(area, &suggestions, popup.x + 4, rows[1], false),
             SpellingHit::Suggestion(1)
         );
         let footer = footer_y(popup, suggestions.len());
@@ -200,15 +211,18 @@ mod tests {
         for (index, label) in footer_labels().iter().enumerate() {
             let len = label.chars().count() as u16;
             assert_eq!(
-                hit_test(area, &suggestions, painted, footer),
+                hit_test(area, &suggestions, painted, footer, false),
                 SpellingHit::Button(index)
             );
             assert_eq!(
-                hit_test(area, &suggestions, painted + len - 1, footer),
+                hit_test(area, &suggestions, painted + len - 1, footer, false),
                 SpellingHit::Button(index)
             );
             painted = painted + len + 3;
         }
-        assert_eq!(hit_test(area, &suggestions, 0, 0), SpellingHit::Outside);
+        assert_eq!(
+            hit_test(area, &suggestions, 0, 0, false),
+            SpellingHit::Outside
+        );
     }
 }

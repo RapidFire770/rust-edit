@@ -11,7 +11,10 @@ use crate::ui::button::ButtonGroup;
 
 /// Compute the centered popup rect for the given message, mirroring `render_confirm`.
 /// Exposed so the mouse handler can hit-test the buttons against the same geometry.
-pub fn confirm_rect(area: Rect, message: &str) -> Rect {
+pub fn confirm_rect(area: Rect, message: &str, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let w = (message.len() as u16 + 10).max(44);
     let h = 7u16;
     let x = (area.width.saturating_sub(w)) / 2;
@@ -36,7 +39,7 @@ pub fn confirm_button_rects() -> &'static [(&'static str, bool); 2] {
 }
 
 pub fn render_confirm(f: &mut Frame, area: Rect, theme: &Theme, message: &str, app: &crate::App) {
-    let popup = confirm_rect(area, message);
+    let popup = confirm_rect(area, message, app.idun);
     let block = Block::default()
         .title("Confirm")
         .borders(Borders::ALL)
@@ -73,4 +76,16 @@ pub fn render_confirm(f: &mut Frame, area: Rect, theme: &Theme, message: &str, a
 
     f.render_widget(ratatui::widgets::Clear, popup);
     f.render_widget(para, popup);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idun_confirm_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(confirm_rect(area, "Quit?", true), area);
+        assert_ne!(confirm_rect(area, "Quit?", false), area);
+    }
 }

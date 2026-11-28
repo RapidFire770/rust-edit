@@ -215,7 +215,10 @@ pub fn is_valid_save_filename(name: &str) -> bool {
 /// Compute the centered popup rect for the browser, mirroring the geometry
 /// helpers used by the other popups. Kept in one place so the render and the
 /// mouse handler agree.
-pub fn file_browser_rect(area: Rect) -> Rect {
+pub fn file_browser_rect(area: Rect, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let w = (area.width * 4 / 5).clamp(50, 96);
     let h = (area.height * 7 / 10).clamp(16, 40);
     let x = area.width.saturating_sub(w) / 2;
@@ -335,7 +338,7 @@ pub fn list_overflow_bar(
 
 /// Render the browser popup. Pure presentation — all state is read from `app`.
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
-    let popup = file_browser_rect(area);
+    let popup = file_browser_rect(area, app.idun);
 
     let title = match app.browser_mode {
         BrowserMode::Dir if app.browser_origin_is_save => {
@@ -526,6 +529,13 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
+
+    #[test]
+    fn idun_file_browser_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(file_browser_rect(area, true), area);
+        assert_ne!(file_browser_rect(area, false), area);
+    }
 
     fn entry(name: &str, is_dir: bool) -> BrowserEntry {
         BrowserEntry {
@@ -828,7 +838,7 @@ mod tests {
 
     #[test]
     fn list_scrollbar_rect_is_rightmost_inner_column_of_body() {
-        let popup = file_browser_rect(Rect::new(0, 0, 80, 24));
+        let popup = file_browser_rect(Rect::new(0, 0, 80, 24), false);
         let (start, end) = list_area(popup, false);
         let sb = list_scrollbar_rect(popup, false);
         assert_eq!(sb.x, popup.x + popup.width - 2);
@@ -857,7 +867,7 @@ mod tests {
 
     #[test]
     fn overflowing_when_entries_exceed_body() {
-        let popup = file_browser_rect(Rect::new(0, 0, 80, 24));
+        let popup = file_browser_rect(Rect::new(0, 0, 80, 24), false);
         let (a, b) = list_area(popup, false);
         let body_h = b - a;
         assert!(list_overflow_bar(body_h + 5, 0, popup, false).overflowing());

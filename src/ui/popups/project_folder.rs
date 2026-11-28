@@ -62,8 +62,8 @@ pub fn footer_labels(mode: PickerMode) -> &'static [&'static str] {
     }
 }
 
-pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState) {
-    let popup = file_browser::file_browser_rect(area);
+pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idun: bool) {
+    let popup = file_browser::file_browser_rect(area, idun);
     let title = match state.mode {
         PickerMode::Recent => " Open Project Folder ".to_string(),
         PickerMode::Browse => format!(" Project — {} ", state.cwd.display()),
@@ -180,8 +180,8 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState) {
 }
 
 /// Footer button under `x`, if the click is on the footer row.
-pub fn footer_button_at(x: u16, y: u16, area: Rect, mode: PickerMode) -> Option<usize> {
-    let popup = file_browser::file_browser_rect(area);
+pub fn footer_button_at(x: u16, y: u16, area: Rect, mode: PickerMode, idun: bool) -> Option<usize> {
+    let popup = file_browser::file_browser_rect(area, idun);
     if y != file_browser::footer_button_row(popup) {
         return None;
     }
@@ -192,22 +192,22 @@ pub fn footer_button_at(x: u16, y: u16, area: Rect, mode: PickerMode) -> Option<
         .position(|(start, end)| x >= *start && x < *end)
 }
 
-pub fn outside_popup(x: u16, y: u16, area: Rect) -> bool {
-    let popup = file_browser::file_browser_rect(area);
+pub fn outside_popup(x: u16, y: u16, area: Rect, idun: bool) -> bool {
+    let popup = file_browser::file_browser_rect(area, idun);
     x < popup.x
         || y < popup.y
         || x >= popup.x.saturating_add(popup.width)
         || y >= popup.y.saturating_add(popup.height)
 }
 
-pub fn list_row_at(y: u16, area: Rect, selected: usize) -> Option<usize> {
-    let popup = file_browser::file_browser_rect(area);
+pub fn list_row_at(y: u16, area: Rect, selected: usize, idun: bool) -> Option<usize> {
+    let popup = file_browser::file_browser_rect(area, idun);
     let (start, end) = file_browser::list_area(popup, false);
     file_browser::list_index_at(y as usize, (start, end), selected)
 }
 
-pub fn recent_x_is_clear(x: u16, area: Rect, overflowing: bool) -> bool {
-    let popup = file_browser::file_browser_rect(area);
+pub fn recent_x_is_clear(x: u16, area: Rect, overflowing: bool, idun: bool) -> bool {
+    let popup = file_browser::file_browser_rect(area, idun);
     recent_row_click_is_clear(x as usize, popup, overflowing)
 }
 
@@ -215,6 +215,13 @@ pub fn recent_x_is_clear(x: u16, area: Rect, overflowing: bool) -> bool {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn idun_project_folder_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(file_browser::file_browser_rect(area, true), area);
+        assert_ne!(file_browser::file_browser_rect(area, false), area);
+    }
 
     #[test]
     fn recent_project_label_keeps_the_folder_and_truncates_the_parent() {

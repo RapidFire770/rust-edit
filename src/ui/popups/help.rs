@@ -258,7 +258,10 @@ fn languages_rows() -> Vec<Row<'static>> {
 
 /// Compute the centered popup rect for the help window, mirroring `render`.
 /// Exposed so the mouse handler can hit-test against the same geometry.
-pub fn help_rect(area: Rect) -> Rect {
+pub fn help_rect(area: Rect, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let w = (area.width * 9 / 10).clamp(60, 96);
     let h = (area.height * 9 / 10).min(34);
     let x = (area.width.saturating_sub(w)) / 2;
@@ -412,8 +415,15 @@ fn help_body_lines(tab: HelpTab, theme: &Theme) -> Vec<Line<'static>> {
     lines
 }
 
-pub fn render(f: &mut Frame, area: Rect, theme: &Theme, tab: HelpTab, scroll: (u16, u16)) {
-    let popup = help_rect(area);
+pub fn render(
+    f: &mut Frame,
+    area: Rect,
+    theme: &Theme,
+    tab: HelpTab,
+    scroll: (u16, u16),
+    idun: bool,
+) {
+    let popup = help_rect(area, idun);
     let inner = help_inner(popup);
     let body = help_body_area(popup);
     let scroll_y = clamp_help_scroll(scroll.0, tab, popup);
@@ -490,8 +500,15 @@ mod tests {
     }
 
     #[test]
+    fn idun_help_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(help_rect(area, true), area);
+        assert_ne!(help_rect(area, false), area);
+    }
+
+    #[test]
     fn help_shortcuts_overflows_default_popup() {
-        let popup = help_rect(typical_term());
+        let popup = help_rect(typical_term(), false);
         let vis = help_body_area(popup).height as usize;
         assert!(help_body_line_count(HelpTab::Shortcuts) > vis);
         assert!(help_overflow_bar(HelpTab::Shortcuts, popup, 0).overflowing());
@@ -499,13 +516,13 @@ mod tests {
 
     #[test]
     fn help_scrollbar_hidden_when_about_fits() {
-        let popup = help_rect(typical_term());
+        let popup = help_rect(typical_term(), false);
         assert!(!help_overflow_bar(HelpTab::About, popup, 0).overflowing());
     }
 
     #[test]
     fn clamp_help_scroll_caps_at_max() {
-        let popup = help_rect(typical_term());
+        let popup = help_rect(typical_term(), false);
         let vis = help_body_area(popup).height as usize;
         let total = help_body_line_count(HelpTab::Shortcuts);
         let max = total.saturating_sub(vis) as u16;
@@ -516,7 +533,7 @@ mod tests {
 
     #[test]
     fn help_tab_strip_stays_on_inner_row_one() {
-        let popup = help_rect(typical_term());
+        let popup = help_rect(typical_term(), false);
         // handle_help_click uses popup.y + 1 as the tab row.
         assert_eq!(help_inner(popup).y, popup.y + 1);
         let body = help_body_area(popup);
@@ -525,7 +542,7 @@ mod tests {
 
     #[test]
     fn help_scrollbar_rect_is_rightmost_body_column() {
-        let popup = help_rect(typical_term());
+        let popup = help_rect(typical_term(), false);
         let body = help_body_area(popup);
         let sb = help_scrollbar_rect(popup);
         assert_eq!(sb.y, body.y);
@@ -672,7 +689,7 @@ mod tests {
 
     #[test]
     fn help_click_is_scrollbar_false_when_about_fits() {
-        let popup = help_rect(typical_term());
+        let popup = help_rect(typical_term(), false);
         let sb = help_scrollbar_rect(popup);
         assert!(!help_click_is_scrollbar(
             sb.x as usize,

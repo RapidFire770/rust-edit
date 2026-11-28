@@ -41,7 +41,10 @@ const TAB_DEC_OFFSET: u16 = 0; // "<"
 const TAB_INC_OFFSET: u16 = 4; // ">"
 
 /// Centered popup rect. Exposed for the mouse handler.
-pub fn configure_rect(area: Rect) -> Rect {
+pub fn configure_rect(area: Rect, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let x = (area.width.saturating_sub(POPUP_W)) / 2;
     let y = (area.height.saturating_sub(POPUP_H)) / 2;
     Rect::new(x, y, POPUP_W.min(area.width), POPUP_H.min(area.height))
@@ -75,7 +78,7 @@ pub fn tab_size_arrow_xs(popup: Rect) -> (u16, u16) {
 }
 
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
-    let popup = configure_rect(area);
+    let popup = configure_rect(area, app.idun);
     let block = Block::default()
         .title("Configure")
         .borders(Borders::ALL)
@@ -150,4 +153,16 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
 
     f.render_widget(ratatui::widgets::Clear, popup);
     f.render_widget(para, popup);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idun_configure_rect_is_the_whole_terminal() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(configure_rect(area, true), area);
+        assert_ne!(configure_rect(area, false), area);
+    }
 }

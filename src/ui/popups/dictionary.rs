@@ -192,7 +192,10 @@ pub fn editor_labels() -> [&'static str; 2] {
     ["[ Save ]", "[ Cancel ]"]
 }
 
-pub fn dictionary_rect(area: Rect) -> Rect {
+pub fn dictionary_rect(area: Rect, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let width = POPUP_W.min(area.width);
     let height = POPUP_H.min(area.height);
     let x = area.width.saturating_sub(width) / 2;
@@ -200,7 +203,10 @@ pub fn dictionary_rect(area: Rect) -> Rect {
     Rect::new(x, y, width, height)
 }
 
-pub fn editor_rect(area: Rect) -> Rect {
+pub fn editor_rect(area: Rect, idun: bool) -> Rect {
+    if idun {
+        return area;
+    }
     let width = EDITOR_W.min(area.width);
     let height = EDITOR_H.min(area.height);
     let x = area.width.saturating_sub(width) / 2;
@@ -264,8 +270,15 @@ fn contains(rect: Rect, x: u16, y: u16) -> bool {
         && y < rect.y.saturating_add(rect.height)
 }
 
-pub fn hit_test(area: Rect, words: &[String], scroll: usize, x: u16, y: u16) -> DictionaryHit {
-    let popup = dictionary_rect(area);
+pub fn hit_test(
+    area: Rect,
+    words: &[String],
+    scroll: usize,
+    x: u16,
+    y: u16,
+    idun: bool,
+) -> DictionaryHit {
+    let popup = dictionary_rect(area, idun);
     if !contains(popup, x, y) {
         return DictionaryHit::Outside;
     }
@@ -327,8 +340,8 @@ pub fn caret_from_click(draft: &str, caret: usize, field: Rect, x: u16) -> usize
     (scroll + rel).min(len)
 }
 
-pub fn editor_hit(area: Rect, x: u16, y: u16) -> EditorHit {
-    let popup = editor_rect(area);
+pub fn editor_hit(area: Rect, x: u16, y: u16, idun: bool) -> EditorHit {
+    let popup = editor_rect(area, idun);
     if !contains(popup, x, y) {
         return EditorHit::Outside;
     }
@@ -406,7 +419,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let Some(state) = &app.dictionary else {
         return;
     };
-    let popup = dictionary_rect(area);
+    let popup = dictionary_rect(area, app.idun);
     let viewport = list_viewport(popup);
     let scroll = state.scroll.min(state.words.len().saturating_sub(viewport));
     let overflowing = state.words.len() > viewport;
@@ -469,7 +482,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     }
 
     if let Some(editor) = &state.editor {
-        render_editor(f, area, theme, editor, accent, dim);
+        render_editor(f, area, theme, editor, accent, dim, app.idun);
     }
 }
 
@@ -480,8 +493,9 @@ fn render_editor(
     editor: &DictionaryEditor,
     accent: Style,
     dim: Style,
+    idun: bool,
 ) {
-    let popup = editor_rect(area);
+    let popup = editor_rect(area, idun);
     let field = editor_field_rect(popup);
     let mut lines = vec![
         Line::from(""),
@@ -530,8 +544,17 @@ mod tests {
     }
 
     #[test]
+    fn idun_dictionary_rect_is_the_whole_terminal() {
+        let area = area();
+        assert_eq!(dictionary_rect(area, true), area);
+        assert_ne!(dictionary_rect(area, false), area);
+        assert_eq!(editor_rect(area, true), area);
+        assert_ne!(editor_rect(area, false), area);
+    }
+
+    #[test]
     fn clear_x_range_sits_left_of_the_border_when_the_list_fits() {
-        let popup = dictionary_rect(area());
+        let popup = dictionary_rect(area(), false);
         let (start, end) = clear_x_range(popup, false);
         assert_eq!(end, popup.x + popup.width - 1);
         assert_eq!(end - start, 3);
@@ -539,7 +562,7 @@ mod tests {
 
     #[test]
     fn clear_x_range_sits_left_of_the_scrollbar_when_overflowing() {
-        let popup = dictionary_rect(area());
+        let popup = dictionary_rect(area(), false);
         let (start, end) = clear_x_range(popup, true);
         assert_eq!(end, popup.x + popup.width - 2);
         assert_eq!(end - start, 3);
@@ -547,16 +570,16 @@ mod tests {
 
     #[test]
     fn hit_test_distinguishes_row_clear_buttons_and_outside() {
-        let popup = dictionary_rect(area());
+        let popup = dictionary_rect(area(), false);
         let words = vec!["alpha".to_string(), "beta".to_string()];
         let row_y = popup.y + 1;
         assert_eq!(
-            hit_test(area(), &words, 0, popup.x + 4, row_y),
+            hit_test(area(), &words, 0, popup.x + 4, row_y, false),
             DictionaryHit::Row(0)
         );
         let (start, _) = clear_x_range(popup, false);
         assert_eq!(
-            hit_test(area(), &words, 0, start, row_y),
+            hit_test(area(), &words, 0, start, row_y, false),
             DictionaryHit::Clear(0)
         );
         let labels = footer_labels();
@@ -564,16 +587,19 @@ mod tests {
         let footer = footer_y(popup);
         for (index, (x, _)) in ranges.iter().enumerate() {
             assert_eq!(
-                hit_test(area(), &words, 0, *x, footer),
+                hit_test(area(), &words, 0, *x, footer, false),
                 DictionaryHit::Button(index)
             );
         }
-        assert_eq!(hit_test(area(), &words, 0, 0, 0), DictionaryHit::Outside);
+        assert_eq!(
+            hit_test(area(), &words, 0, 0, 0, false),
+            DictionaryHit::Outside
+        );
     }
 
     #[test]
     fn editor_hit_maps_the_field_save_cancel_and_outside() {
-        let popup = editor_rect(area());
+        let popup = editor_rect(area(), false);
         let editor = DictionaryEditor {
             draft: "abcd".to_string(),
             caret: 4,
@@ -584,7 +610,10 @@ mod tests {
             focus: EditorFocus::Field,
         };
         let field = editor_field_rect(popup);
-        assert_eq!(editor_hit(area(), field.x, field.y), EditorHit::Field);
+        assert_eq!(
+            editor_hit(area(), field.x, field.y, false),
+            EditorHit::Field
+        );
         assert_eq!(
             caret_from_click(&editor.draft, editor.caret, field, field.x + 1),
             1
@@ -592,9 +621,15 @@ mod tests {
         let labels = editor_labels();
         let ranges = ButtonRow::button_x_ranges(popup.x + 1, &labels);
         let y = editor_button_y(popup);
-        assert_eq!(editor_hit(area(), ranges[0].0, y), EditorHit::Button(0));
-        assert_eq!(editor_hit(area(), ranges[1].0, y), EditorHit::Button(1));
-        assert_eq!(editor_hit(area(), 0, 0), EditorHit::Outside);
+        assert_eq!(
+            editor_hit(area(), ranges[0].0, y, false),
+            EditorHit::Button(0)
+        );
+        assert_eq!(
+            editor_hit(area(), ranges[1].0, y, false),
+            EditorHit::Button(1)
+        );
+        assert_eq!(editor_hit(area(), 0, 0, false), EditorHit::Outside);
     }
 
     #[test]
