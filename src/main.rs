@@ -395,6 +395,11 @@ fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
     {
         return None;
     }
+    if app.idun
+        && (app.left_panel.is_some() || app.right_panel.is_some() || app.project_picker.is_some())
+    {
+        return None;
+    }
 
     let vis = app.editor_visible_lines.get().max(1);
 
@@ -824,6 +829,11 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                     // Single Find/Replace shortcut (Ctrl+F). The bar has
                                     // separate Query/Replace fields reachable via Tab, so a
                                     // second Ctrl+H shortcut is no longer needed.
+                                    if app.idun
+                                        && (app.left_panel.is_some() || app.right_panel.is_some())
+                                    {
+                                        close_open_list(app);
+                                    }
                                     let was_open = app.is_find_active();
                                     app.toggle_find();
                                     if !was_open {
@@ -1621,6 +1631,17 @@ fn editor_page(app: &mut App, down: bool, extend: bool) {
     }
 }
 
+/// Drop whichever side list is open so a menu or the find bar can paint.
+fn close_open_list(app: &mut App) {
+    use crate::ui::side_panel::Side;
+    if app.left_panel.is_some() {
+        app.close_side(Side::Left);
+    }
+    if app.right_panel.is_some() {
+        app.close_side(Side::Right);
+    }
+}
+
 /// Commodore-style Ctrl chords when `app.idun` is on. Returns true when handled.
 fn idun_ctrl(app: &mut App, code: KeyCode) -> bool {
     use idun::Chord;
@@ -1628,7 +1649,10 @@ fn idun_ctrl(app: &mut App, code: KeyCode) -> bool {
         return false;
     };
     match ch {
-        Chord::Menu => app.open_menu("File"),
+        Chord::Menu => {
+            close_open_list(app);
+            app.open_menu("File");
+        }
         Chord::Help => app.open_help(),
         Chord::Comment => app.toggle_line_comment(),
         Chord::LatchSelect => app.select_latched = !app.select_latched,
@@ -6416,7 +6440,7 @@ mod startup_tests {
 
 #[cfg(test)]
 mod idun_app_tests {
-    use super::{idun_ctrl, App};
+    use super::{compute_cursor_position, idun_ctrl, App};
     use crossterm::event::KeyCode;
 
     #[test]
@@ -6448,6 +6472,47 @@ mod idun_app_tests {
         let extend = app.idun && app.select_latched;
         app.active_buffer_mut().move_cursor(1, extend);
         assert!(app.active_buffer().selection.is_some());
+    }
+
+    #[test]
+    fn idun_ctrl_p_closes_the_function_list_and_opens_the_file_menu() {
+        use crate::symbols::{Symbol, SymbolKind};
+        use crate::ui::side_panel::PanelKind;
+        let mut app = App::new(&[], true);
+        app.symbol_override = Some(vec![Symbol {
+            name: "main".into(),
+            kind: SymbolKind::Function,
+            line: 0,
+            byte: 0,
+        }]);
+        app.toggle_symbol_list(PanelKind::Functions);
+        assert_eq!(app.left_panel, Some(PanelKind::Functions));
+        assert!(idun_ctrl(&mut app, KeyCode::Char('p')));
+        assert!(app.left_panel.is_none());
+        assert!(app.panel_focus.is_none());
+        assert_eq!(app.active_menu.as_deref(), Some("File"));
+    }
+
+    #[test]
+    fn idun_hides_the_caret_on_a_list_and_on_the_project_picker() {
+        use crate::symbols::{Symbol, SymbolKind};
+        use crate::ui::side_panel::{PanelKind, Side};
+        let mut app = App::new(&[], true);
+        app.editor_visible_lines.set(20);
+        app.active_buffer_mut().visible_width = 40;
+        assert!(compute_cursor_position(&app).is_some());
+        app.symbol_override = Some(vec![Symbol {
+            name: "main".into(),
+            kind: SymbolKind::Function,
+            line: 0,
+            byte: 0,
+        }]);
+        app.toggle_symbol_list(PanelKind::Functions);
+        assert!(compute_cursor_position(&app).is_none());
+        app.close_side(Side::Left);
+        app.show_project_picker();
+        assert!(app.project_picker.is_some());
+        assert!(compute_cursor_position(&app).is_none());
     }
 }
 
