@@ -28,6 +28,12 @@ pub struct App {
     pub active: usize,
     pub config: Config,
     pub theme: Theme,
+    /// C64 / vt100 session. Word wrap and the ANSI theme stay in memory.
+    pub idun: bool,
+    /// Selection latch for a keyboard without Shift+arrow. Starts false.
+    pub select_latched: bool,
+    /// The next draw clears the terminal, then this returns to false.
+    pub redraw_all: bool,
     pub highlighter: SyntaxHighlighter,
     pub show_help: bool,
     pub clipboard: ClipboardWrapper,
@@ -264,12 +270,17 @@ fn recent_project_entries(paths: &[String]) -> Vec<crate::ui::popups::file_brows
 }
 
 impl App {
-    pub fn new(initial_files: &[String]) -> Self {
-        let config = Config::load();
-        let theme = crate::themes::ThemeRegistry::load()
+    pub fn new(initial_files: &[String], idun: bool) -> Self {
+        let mut config = Config::load();
+        let mut theme = crate::themes::ThemeRegistry::load()
             .by_name(&config.theme)
             .cloned()
             .unwrap_or_default();
+        if idun {
+            theme = Theme::idun();
+            // In memory only. App::new must not call Config::save.
+            config.word_wrap = true;
+        }
         let highlighter = SyntaxHighlighter::new();
 
         let mut buffers = Vec::new();
@@ -318,6 +329,9 @@ impl App {
             active: 0,
             config,
             theme,
+            idun,
+            select_latched: false,
+            redraw_all: false,
             highlighter,
             show_help: false,
             clipboard: ClipboardWrapper::new(),
@@ -3943,7 +3957,7 @@ mod tests {
     #[test]
     fn resize_changes_the_focused_kind_and_survives_a_move() {
         use crate::ui::side_panel::{PanelKind, Side, PANEL_COLS};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(one_function());
         app.header_width.set(100);
         app.toggle_symbol_list(PanelKind::Functions);
@@ -3960,7 +3974,7 @@ mod tests {
     #[test]
     fn resize_does_nothing_without_focus_or_past_the_editor_floor() {
         use crate::ui::side_panel::{PanelKind, PANEL_COLS};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(one_function());
         app.header_width.set(80);
         app.toggle_symbol_list(PanelKind::Functions);
@@ -3976,7 +3990,7 @@ mod tests {
     #[test]
     fn drag_sets_the_panel_width_from_the_pointer() {
         use crate::ui::side_panel::{PanelKind, Side, PANEL_COLS};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(one_function());
         app.header_width.set(80);
         app.toggle_symbol_list(PanelKind::Functions);
@@ -3991,7 +4005,7 @@ mod tests {
     #[test]
     fn drag_at_the_cap_keeps_a_wider_saved_width() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(one_function());
         app.header_width.set(80);
         app.toggle_symbol_list(PanelKind::Functions);
@@ -4007,7 +4021,7 @@ mod tests {
         use crate::ui::side_panel::PanelKind;
         let first = project_dir("projkeep-a");
         let second = project_dir("projkeep-b");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(one_function());
         app.header_width.set(120);
         app.open_project_at(&first).unwrap();
@@ -4035,7 +4049,7 @@ mod tests {
         for index in 0..40 {
             fs::write(root.join(format!("f{index}.txt")), "x\n").unwrap();
         }
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(120);
         app.open_project_at(&root).unwrap();
         app.left_panel_area.set(panel_rect());
@@ -4070,7 +4084,7 @@ mod tests {
         for index in 0..40 {
             fs::write(root.join(format!("f{index}.txt")), "x\n").unwrap();
         }
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(120);
         app.open_project_at(&root).unwrap();
         let area = panel_rect();
@@ -4089,7 +4103,7 @@ mod tests {
     #[test]
     fn symbol_wheel_sticks_until_the_caret_changes_symbol() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(many_functions(30));
         let source = (0..30)
             .map(|i| format!("fn fn{i}() {{}}\n"))
@@ -4116,7 +4130,7 @@ mod tests {
     #[test]
     fn symbol_scroll_resets_when_the_active_buffer_changes() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(many_functions(30));
         let source = (0..30)
             .map(|i| format!("fn fn{i}() {{}}\n"))
@@ -4142,7 +4156,7 @@ mod tests {
     #[test]
     fn enter_brings_the_wheeled_highlight_on_screen_before_activating() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(many_functions(30));
         let source = (0..30)
             .map(|i| format!("fn fn{i}() {{}}\n"))
@@ -4164,7 +4178,7 @@ mod tests {
         use crate::ui::side_panel::{PanelKind, Side};
         let root = project_dir("projwide");
         fs::write(root.join("README.md"), "hi\n").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(one_function());
         app.header_width.set(120);
         app.toggle_symbol_list(PanelKind::Functions);
@@ -4186,7 +4200,7 @@ mod tests {
         use crate::ui::side_panel::PanelKind;
         let root = project_dir("proj80");
         fs::write(root.join("README.md"), "hi\n").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(one_function());
         app.header_width.set(80);
         app.toggle_symbol_list(PanelKind::Functions);
@@ -4206,7 +4220,7 @@ mod tests {
         use crate::ui::side_panel::{PanelKind, Side};
         let root = project_dir("projhide");
         fs::write(root.join("README.md"), "hi\n").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(80);
         app.open_project_at(&root).unwrap();
         app.close_side(Side::Left);
@@ -4220,7 +4234,7 @@ mod tests {
 
     #[test]
     fn project_browser_with_no_folder_opens_the_picker() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.toggle_project_browser();
         assert!(app.project_picker.is_some());
         assert_eq!(app.popup_focus(), Some(PopupFocus::ProjectFolder));
@@ -4230,7 +4244,7 @@ mod tests {
     #[test]
     fn project_picker_prunes_missing_folders_and_blocks_on_help() {
         let kept = project_dir("projkeep");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config
             .recent_projects
             .push("/tmp/rust-edit-proj-gone".into());
@@ -4260,7 +4274,7 @@ mod tests {
         let first = project_dir("projfirst");
         let second = project_dir("projsecond");
         fs::write(first.join("README.md"), "a\n").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(80);
         // App::new loads the real config. Start from an empty list so Delete
         // is checked against the two folders this test records.
@@ -4290,7 +4304,7 @@ mod tests {
     fn project_picker_escape_keeps_the_current_root() {
         use crossterm::event::KeyCode;
         let root = project_dir("projstay");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(80);
         app.open_project_at(&root).unwrap();
         app.show_project_picker();
@@ -4312,7 +4326,7 @@ mod tests {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
         fs::write(root.join(".secret"), "").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(100);
         app.open_project_at(&root).unwrap();
         app.close_side(crate::ui::side_panel::Side::Left);
@@ -4380,7 +4394,7 @@ mod tests {
     #[test]
     fn project_picker_click_outside_cancels() {
         let root = project_dir("projclick");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(80);
         app.open_project_at(&root).unwrap();
         let root_name = app.project_root.clone();
@@ -4396,7 +4410,7 @@ mod tests {
         let first = project_dir("projx-a");
         let second = project_dir("projx-b");
         let third = project_dir("projx-c");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.recent_projects.clear();
         app.config.record_recent_project(&first);
         app.config.record_recent_project(&second);
@@ -4454,7 +4468,7 @@ mod tests {
     fn project_picker_clear_empties_recents_and_stays_open() {
         use crossterm::event::KeyCode;
         let root = project_dir("projclear");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.record_recent_project(&root);
         app.show_project_picker();
         app.project_picker_key(KeyCode::Tab);
@@ -4472,7 +4486,7 @@ mod tests {
         let root = project_dir("projopen");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(80);
         app.open_project_at(&root).unwrap();
         let src = app
@@ -4517,7 +4531,7 @@ mod tests {
     fn a_link_outside_the_project_does_not_expand() {
         let root = project_dir("projout");
         std::os::unix::fs::symlink("/tmp", root.join("out")).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(80);
         app.open_project_at(&root).unwrap();
         let index = app
@@ -4545,7 +4559,7 @@ mod tests {
         use crate::ui::side_panel::PanelKind;
         let root = project_dir("projfn");
         fs::write(root.join("README.md"), "hi\n").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(one_function());
         app.header_width.set(80);
         app.open_project_at(&root).unwrap();
@@ -4624,7 +4638,7 @@ mod tests {
     /// `query`/`replace`, with matches already computed. Lets us exercise the
     /// replace paths without a live event loop.
     fn app_with_find(text: &str, query: &str, replace: &str) -> App {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().rope = ropey::Rope::from_str(text);
         let mut fs = FindState::new();
         fs.query = query.to_string();
@@ -4709,7 +4723,7 @@ mod tests {
             .map(|_| "x".repeat(80))
             .collect::<Vec<_>>()
             .join("\n");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = true;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&text, None);
         app.editor_visible_lines.set(20);
@@ -4765,7 +4779,7 @@ mod tests {
     /// Helper: build an App whose active buffer carries the given path, with no
     /// real file IO needed for the buffer itself.
     fn app_with_buffer_path(path: &str) -> App {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().set_path(PathBuf::from(path));
         app
     }
@@ -4827,7 +4841,7 @@ mod tests {
 
     #[test]
     fn empty_launch_creates_placeholder() {
-        let app = App::new(&[]);
+        let app = App::new(&[], false);
         assert_eq!(app.buffers.len(), 1);
         assert!(app.buffers[0].is_initial);
         assert!(app.buffers[0].path.is_none());
@@ -4836,7 +4850,7 @@ mod tests {
 
     #[test]
     fn new_tab_is_not_a_placeholder() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         assert_eq!(app.buffers.len(), 2);
         assert!(
@@ -4851,7 +4865,7 @@ mod tests {
 
     #[test]
     fn closing_last_tab_creates_a_fresh_placeholder() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.buffers[0].is_initial = false; // pretend it was a user tab
         app.close_current_tab();
         assert_eq!(app.buffers.len(), 1);
@@ -4862,7 +4876,7 @@ mod tests {
 
     #[test]
     fn confirming_close_of_last_modified_tab_creates_placeholder() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("x");
         app.show_confirm_dialog("Close tab with unsaved changes?", "close_tab");
         app.close_confirm(true);
@@ -4873,7 +4887,7 @@ mod tests {
 
     #[test]
     fn close_tab_removes_the_specified_buffer_and_decrements_active() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.new_tab();
         assert_eq!(app.buffers.len(), 3);
@@ -4886,7 +4900,7 @@ mod tests {
 
     #[test]
     fn close_tab_before_active_decrements_active() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.new_tab();
         assert_eq!(app.buffers.len(), 3);
@@ -4899,7 +4913,7 @@ mod tests {
 
     #[test]
     fn close_tab_after_active_leaves_active_unchanged() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.new_tab();
         assert_eq!(app.buffers.len(), 3);
@@ -4912,7 +4926,7 @@ mod tests {
 
     #[test]
     fn close_tab_out_of_range_is_noop() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         let before = app.buffers.len();
         app.close_tab(99);
         assert_eq!(app.buffers.len(), before);
@@ -4920,7 +4934,7 @@ mod tests {
 
     #[test]
     fn close_tab_modified_routes_to_confirm_dialog() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.active = 1;
         app.buffers[0].insert("dirty");
@@ -4932,7 +4946,7 @@ mod tests {
 
     #[test]
     fn close_tab_index_confirm_removes_the_stored_tab() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.new_tab();
         app.active = 2;
@@ -4947,7 +4961,7 @@ mod tests {
 
     #[test]
     fn close_tab_index_confirm_cancel_keeps_tab() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.buffers[0].insert("dirty");
         app.close_tab(0);
@@ -4959,7 +4973,7 @@ mod tests {
 
     #[test]
     fn open_replaces_initial_placeholder() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         let path = unique_temp_file("hello from disk");
         app.open_file_in_tab(&path).expect("open");
         assert_eq!(
@@ -4977,7 +4991,7 @@ mod tests {
 
     #[test]
     fn open_keeps_modified_placeholder_and_appends() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("typed");
         let path = unique_temp_file("file");
         app.open_file_in_tab(&path).expect("open");
@@ -4991,7 +5005,7 @@ mod tests {
 
     #[test]
     fn open_read_error_changes_nothing() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         let err = app
             .open_file_in_tab(Path::new("/this/does/not/exist/rust-edit-nope.txt"))
             .unwrap_err();
@@ -5003,7 +5017,7 @@ mod tests {
 
     #[test]
     fn undone_typing_in_placeholder_is_still_replaced() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("hello");
         app.active_buffer_mut().undo();
         assert!(!app.buffers[0].is_modified);
@@ -5016,7 +5030,7 @@ mod tests {
 
     #[test]
     fn inactive_placeholder_is_still_replaced_and_activated() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab(); // active = 1, placeholder remains at 0
         assert_eq!(app.active, 1);
         let path = unique_temp_file("now-active");
@@ -5035,7 +5049,7 @@ mod tests {
 
     #[test]
     fn open_file_in_tab_invalidates_highlight_cache() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.refresh_highlight_cache(0, 1);
         assert!(app.highlight_cache.line_spans(0).is_some());
         let path = unique_temp_file("plain text");
@@ -5050,7 +5064,7 @@ mod tests {
     #[test]
     fn open_same_file_twice_focuses_existing_tab() {
         let path = unique_temp_file("once");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_file_in_tab(&path).unwrap();
         app.new_tab();
         assert_eq!(app.buffers.len(), 2);
@@ -5065,7 +5079,7 @@ mod tests {
     fn open_relative_and_absolute_path_are_the_same_tab() {
         let rel = PathBuf::from("Cargo.toml");
         let abs = std::fs::canonicalize(&rel).expect("Cargo.toml must exist");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_file_in_tab(&rel).unwrap();
         app.open_file_in_tab(&abs).unwrap();
         assert_eq!(
@@ -5079,7 +5093,7 @@ mod tests {
     #[test]
     fn duplicate_check_falls_back_to_raw_path_when_canonicalize_fails() {
         // A buffer whose path no longer exists cannot be canonicalized.
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         let gone = PathBuf::from("/definitely/missing/rust-edit-gone-file.rs");
         app.buffers[0].set_path(gone.clone());
         app.buffers[0].is_initial = false;
@@ -5091,7 +5105,7 @@ mod tests {
     fn plus_created_empty_tab_is_never_replaced() {
         // Start with a real file so the only empty tab is the [+] one.
         let first = unique_temp_file("first");
-        let mut app = App::new(&[first.to_string_lossy().to_string()]);
+        let mut app = App::new(&[first.to_string_lossy().to_string()], false);
         assert_eq!(app.buffers.len(), 1);
         assert!(!app.buffers[0].is_initial);
         app.new_tab();
@@ -5114,7 +5128,7 @@ mod tests {
     #[test]
     fn open_appends_when_app_started_with_a_file() {
         let first = unique_temp_file("one");
-        let mut app = App::new(&[first.to_string_lossy().to_string()]);
+        let mut app = App::new(&[first.to_string_lossy().to_string()], false);
         let second = unique_temp_file("two");
         app.open_file_in_tab(&second).unwrap();
         assert_eq!(app.buffers.len(), 2);
@@ -5128,7 +5142,7 @@ mod tests {
     #[test]
     fn placeholder_after_closing_last_tab_is_replaceable() {
         let first = unique_temp_file("closing");
-        let mut app = App::new(&[first.to_string_lossy().to_string()]);
+        let mut app = App::new(&[first.to_string_lossy().to_string()], false);
         app.close_current_tab(); // unmodified → reset to placeholder
         assert_eq!(app.buffers.len(), 1);
         assert!(app.buffers[0].is_initial);
@@ -5143,7 +5157,7 @@ mod tests {
 
     #[test]
     fn file_dialog_open_replaces_placeholder() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         let path = unique_temp_file("from-dialog");
         app.show_file_dialog(false);
         app.file_path_input = path.to_string_lossy().to_string();
@@ -5156,7 +5170,7 @@ mod tests {
 
     #[test]
     fn file_dialog_open_error_keeps_dialog_and_buffers() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.file_path_input = "/this/does/not/exist/rust-edit-nope.txt".into();
         app.close_file_dialog(0);
@@ -5172,7 +5186,7 @@ mod tests {
 
     #[test]
     fn popup_focus_prefers_confirm_over_other_popups() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_help = true;
         app.show_file_dialog = true;
         app.show_file_browser = true;
@@ -5183,7 +5197,7 @@ mod tests {
 
     #[test]
     fn popup_focus_file_browser_over_file_dialog() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog = true;
         assert_eq!(app.popup_focus(), Some(PopupFocus::FileDialog));
         app.show_file_browser = true;
@@ -5192,7 +5206,7 @@ mod tests {
 
     #[test]
     fn opening_a_second_popup_is_a_noop() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
         app.open_themes();
         app.show_file_dialog(false);
@@ -5208,7 +5222,7 @@ mod tests {
 
     #[test]
     fn word_count_sets_info_popup_title() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.compute_and_show_word_count();
         assert_eq!(app.info_popup_title, "Word Count");
         assert_eq!(app.popup_focus(), Some(PopupFocus::WordCount));
@@ -5216,7 +5230,7 @@ mod tests {
 
     #[test]
     fn show_info_popup_reuses_word_count_focus() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_info_popup("Format Document", "rustfmt failed".into());
         assert_eq!(app.info_popup_title, "Format Document");
         assert_eq!(app.word_count_text, "rustfmt failed");
@@ -5225,7 +5239,7 @@ mod tests {
 
     #[test]
     fn show_info_popup_does_not_steal_other_popups() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
         app.show_info_popup("Format Document", "nope".into());
         assert!(app.show_configure);
@@ -5235,7 +5249,7 @@ mod tests {
 
     #[test]
     fn quit_confirm_opens_on_top_without_closing_underlying_popup() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
         app.active_buffer_mut().insert("unsaved");
         app.request_quit();
@@ -5251,7 +5265,7 @@ mod tests {
 
     #[test]
     fn file_browser_may_open_over_file_dialog_only() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
         app.open_file_browser();
         assert!(
@@ -5268,7 +5282,7 @@ mod tests {
 
     #[test]
     fn open_menu_is_blocked_while_a_popup_is_focused() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
         app.open_menu("File");
         assert!(app.active_menu.is_none());
@@ -5276,7 +5290,7 @@ mod tests {
 
     #[test]
     fn cycle_open_menu_wraps_and_resets_selection() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.cycle_open_menu(true);
         assert!(app.active_menu.is_none());
 
@@ -5305,7 +5319,7 @@ mod tests {
 
     #[test]
     fn open_menu_still_toggles_the_same_name_closed() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_menu("File");
         assert_eq!(app.active_menu.as_deref(), Some("File"));
         app.open_menu("File");
@@ -5314,7 +5328,7 @@ mod tests {
 
     #[test]
     fn save_browser_use_folder_fills_cwd_plus_basename() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog = true;
         app.file_dialog_is_save = true;
         app.browser_origin_is_save = true;
@@ -5331,7 +5345,7 @@ mod tests {
 
     #[test]
     fn save_browser_use_folder_empty_name_stays_open_without_untitled() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog = true;
         app.file_dialog_is_save = true;
         app.file_path_input.clear();
@@ -5363,7 +5377,7 @@ mod tests {
 
     #[test]
     fn save_browser_open_seeds_filename_from_path_input() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(true);
         app.file_path_input = "/old/path/widget.rs".into();
         app.open_file_browser();
@@ -5372,7 +5386,7 @@ mod tests {
 
     #[test]
     fn save_browser_open_seeds_empty_filename_for_untitled_buffer() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(true);
         assert!(app.active_buffer().path.is_none());
         // file_path_input is now pre-filled with last_save_directory + untitled.txt
@@ -5387,7 +5401,7 @@ mod tests {
 
     #[test]
     fn open_browser_confirm_still_ignores_directories() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog = true;
         app.file_dialog_is_save = false;
         app.file_path_input.clear();
@@ -5411,7 +5425,7 @@ mod tests {
 
     #[test]
     fn open_browser_footer_unchanged() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         // Dir mode: index 1 is the toggle *to* Recent, labelled "[ **Browse** / Recent ]"
         // (shows both options with active view bolded).
@@ -5428,7 +5442,7 @@ mod tests {
 
     #[test]
     fn open_browser_recent_footer_is_clear_mode_hidden_cancel() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         app.browser_mode = crate::ui::popups::file_browser::BrowserMode::Recent;
         assert_eq!(
@@ -5446,7 +5460,7 @@ mod tests {
 
     #[test]
     fn remove_recent_at_drops_that_entry_and_keeps_the_browser_open() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         app.browser_mode = crate::ui::popups::file_browser::BrowserMode::Recent;
         app.show_file_browser = true;
@@ -5471,7 +5485,7 @@ mod tests {
 
     #[test]
     fn remove_recent_at_last_row_clamps_selection() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_mode = crate::ui::popups::file_browser::BrowserMode::Recent;
         let a = unique_temp_file("last-a");
         let b = unique_temp_file("last-b");
@@ -5485,7 +5499,7 @@ mod tests {
 
     #[test]
     fn clear_recent_files_empties_browser_and_stays_open() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         app.browser_mode = crate::ui::popups::file_browser::BrowserMode::Recent;
         app.show_file_browser = true;
@@ -5500,7 +5514,7 @@ mod tests {
 
     #[test]
     fn open_browser_recent_footer_zero_clears_recents() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         app.browser_mode = crate::ui::popups::file_browser::BrowserMode::Recent;
         app.show_file_browser = true;
@@ -5514,7 +5528,7 @@ mod tests {
 
     #[test]
     fn refresh_recent_prunes_missing_files_from_config_and_list() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_mode = crate::ui::popups::file_browser::BrowserMode::Recent;
         let keep = unique_temp_file("prune-keep");
         let gone = unique_temp_file("prune-gone");
@@ -5531,7 +5545,7 @@ mod tests {
 
     #[test]
     fn save_browser_footer_is_use_folder_up_hidden_cancel() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = true;
         assert_eq!(
             app.browser_footer_labels(),
@@ -5541,7 +5555,7 @@ mod tests {
 
     #[test]
     fn browser_use_current_folder_is_noop_for_open() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         app.file_path_input = "keep-me".into();
         app.browser_cwd = PathBuf::from("/tmp");
@@ -5553,7 +5567,7 @@ mod tests {
 
     #[test]
     fn save_browser_activate_footer_zero_uses_folder() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = true;
         app.browser_filename = "notes.md".into();
         app.browser_cwd = PathBuf::from("/tmp/outdir");
@@ -5565,7 +5579,7 @@ mod tests {
 
     #[test]
     fn open_browser_activate_footer_zero_goes_up() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         app.browser_cwd = PathBuf::from("/tmp/outdir");
         app.browser_activate_footer(0);
@@ -5574,7 +5588,7 @@ mod tests {
 
     #[test]
     fn open_browser_activate_footer_one_toggles_recent() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         assert_eq!(
             app.browser_mode,
@@ -5589,7 +5603,7 @@ mod tests {
 
     #[test]
     fn open_browser_activate_footer_three_cancels() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
         app.show_file_browser = true;
         app.file_path_input = "keep".into();
@@ -5600,7 +5614,7 @@ mod tests {
 
     #[test]
     fn save_browser_activate_footer_one_goes_up() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = true;
         app.browser_cwd = PathBuf::from("/tmp/outdir");
         app.browser_activate_footer(1);
@@ -5609,7 +5623,7 @@ mod tests {
 
     #[test]
     fn save_browser_activate_footer_three_cancels() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.browser_origin_is_save = true;
         app.show_file_browser = true;
         app.file_path_input = "keep".into();
@@ -5620,7 +5634,7 @@ mod tests {
 
     #[test]
     fn close_file_browser_file_confirm_focuses_action_button() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.file_dialog_selected = 2;
         app.browser_entries = vec![crate::ui::popups::file_browser::BrowserEntry {
             name: "a.rs".into(),
@@ -5636,7 +5650,7 @@ mod tests {
 
     #[test]
     fn sync_tab_strip_reveals_active_and_clamps() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         while app.buffers.len() < 8 {
             app.new_tab();
         }
@@ -5651,7 +5665,7 @@ mod tests {
 
     #[test]
     fn clamp_tab_strip_does_not_snap_active_into_view() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         while app.buffers.len() < 8 {
             app.new_tab();
         }
@@ -5664,7 +5678,7 @@ mod tests {
 
     #[test]
     fn gutter_width_is_six_when_line_numbers_shown() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.show_line_numbers = true;
         assert_eq!(app.gutter_width(), Buffer::GUTTER_WIDTH);
         assert_eq!(app.gutter_width(), 6);
@@ -5672,20 +5686,20 @@ mod tests {
 
     #[test]
     fn gutter_width_is_zero_when_line_numbers_hidden() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.show_line_numbers = false;
         assert_eq!(app.gutter_width(), 0);
     }
 
     #[test]
     fn toggle_comment_markdown_wraps_html_and_json_notices() {
-        let mut md = App::new(&[]);
+        let mut md = App::new(&[], false);
         md.buffers[0] = Buffer::from_str("hello\n", Some(PathBuf::from("note.md")));
         md.toggle_line_comment();
         assert_eq!(md.active_buffer().text(), "<!-- hello -->\n");
         assert!(md.format_status.is_none());
 
-        let mut json = App::new(&[]);
+        let mut json = App::new(&[], false);
         json.buffers[0] = Buffer::from_str("{}", Some(PathBuf::from("a.json")));
         json.toggle_line_comment();
         assert_eq!(json.active_buffer().text(), "{}");
@@ -5697,7 +5711,7 @@ mod tests {
 
     #[test]
     fn toggle_comment_basic_keeps_the_line_number() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.buffers[0] = Buffer::from_str("10 PRINT \"HI\"\n", Some(PathBuf::from("main.bas")));
         app.toggle_line_comment();
         assert_eq!(app.active_buffer().text(), "10 REM PRINT \"HI\"\n");
@@ -5705,7 +5719,7 @@ mod tests {
         app.toggle_line_comment();
         assert_eq!(app.active_buffer().text(), "10 PRINT \"HI\"\n");
 
-        let mut kick = App::new(&[]);
+        let mut kick = App::new(&[], false);
         kick.buffers[0] = Buffer::from_str("    lda #$02\n", Some(PathBuf::from("basic-ide.asm")));
         kick.toggle_line_comment();
         assert_eq!(kick.active_buffer().text(), "    // lda #$02\n");
@@ -5713,7 +5727,7 @@ mod tests {
 
     #[test]
     fn format_plain_buffer_applies_builtin_and_is_undoable() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.tab_size = 4;
         {
             let buf = app.active_buffer_mut();
@@ -5735,7 +5749,7 @@ mod tests {
 
     #[test]
     fn format_already_clean_plain_sets_unchanged_status() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.buffers[0] = Buffer::from_str("hello\n", None);
         app.format_current_document();
         assert_eq!(app.active_buffer().text(), "hello\n");
@@ -5765,7 +5779,7 @@ mod tests {
         {
             return;
         }
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.buffers[0] = Buffer::from_str("fn main(){println!(\"x\");}\n", None);
         app.buffers[0].language = crate::buffer::Language::Rust;
         app.format_current_document();
@@ -5796,7 +5810,7 @@ mod tests {
         {
             return;
         }
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         let src = "fn main() {\n";
         app.buffers[0] = Buffer::from_str(src, None);
         app.buffers[0].language = crate::buffer::Language::Rust;
@@ -5828,7 +5842,7 @@ mod tests {
     }
 
     fn watch_app() -> App {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.auto_reload_all = false;
         app
     }
@@ -6009,7 +6023,7 @@ mod tests {
         }
         let path = watch_tmp("locked-cli", "secret\n");
         set_mode(&path, 0o000);
-        let app = App::new(&[path.to_string_lossy().to_string()]);
+        let app = App::new(&[path.to_string_lossy().to_string()], false);
         assert_eq!(app.buffers.len(), 1);
         assert!(app.buffers[0].is_initial);
         assert!(app.buffers[0].path.is_none());
@@ -6031,7 +6045,7 @@ mod tests {
                 .as_nanos()
         ));
         let _ = fs::remove_file(&path);
-        let app = App::new(&[path.to_string_lossy().to_string()]);
+        let app = App::new(&[path.to_string_lossy().to_string()], false);
         assert_eq!(app.buffers.len(), 1);
         assert_eq!(app.buffers[0].path.as_deref(), Some(path.as_path()));
         assert_eq!(app.buffers[0].text(), "");
@@ -6042,7 +6056,7 @@ mod tests {
     fn startup_existing_non_utf8_does_not_open_an_empty_overwrite_tab() {
         let path = watch_tmp("binary", "");
         fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
-        let app = App::new(&[path.to_string_lossy().to_string()]);
+        let app = App::new(&[path.to_string_lossy().to_string()], false);
         assert_eq!(app.buffers.len(), 1);
         assert!(app.buffers[0].is_initial);
         assert!(app.buffers[0].path.is_none());
@@ -6059,7 +6073,7 @@ mod tests {
         }
         let path = watch_tmp("ro-cli", "hello\n");
         set_mode(&path, 0o444);
-        let app = App::new(&[path.to_string_lossy().to_string()]);
+        let app = App::new(&[path.to_string_lossy().to_string()], false);
         assert_eq!(app.buffers.len(), 1);
         assert_eq!(app.active_buffer().text(), "hello\n");
         assert!(app.active_buffer().read_only);
@@ -6202,7 +6216,7 @@ mod tests {
     }
 
     fn plain_spell_app(text: &str) -> App {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().rope = ropey::Rope::from(text);
         app.active_buffer_mut().language = crate::buffer::Language::Plain;
         app.active_buffer_mut().bump_generation();
@@ -6403,7 +6417,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("dictionary.txt");
         fs::write(&path, text).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.dictionary_path_override = Some(path);
         app.spell_engine = Some(crate::spellcheck::SpellEngine::load().expect("dict"));
         (app, dir)

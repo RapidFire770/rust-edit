@@ -87,37 +87,49 @@ where
 }
 
 fn main() -> Result<()> {
-    let files = match startup_from_args(std::env::args().skip(1)) {
-        Startup::Version => {
-            println!("rust-edit {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
-        }
-        Startup::Run { files, idun: _ } => files,
+    let Startup::Run { files, idun: flag } = startup_from_args(std::env::args().skip(1)) else {
+        println!("rust-edit {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
     };
-
+    let preview = crate::config::Config::load();
+    let idun_on = idun::active(
+        idun::Setting::parse(&preview.idun),
+        std::env::var("TERM").ok().as_deref(),
+        flag == Some(true),
+        flag == Some(false),
+    );
     enable_raw_mode()?;
     let mut stdout = stdout();
-    execute!(
-        stdout,
-        EnterAlternateScreen,
-        EnableMouseCapture,
-        EnableFocusChange,
-        EnableBracketedPaste
-    )?;
+    if idun_on {
+        // No alternate screen, mouse, focus, or bracketed paste.
+    } else {
+        execute!(
+            stdout,
+            EnterAlternateScreen,
+            EnableMouseCapture,
+            EnableFocusChange,
+            EnableBracketedPaste
+        )?;
+    }
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let mut app = App::new(&files);
+    let mut app = App::new(&files, idun_on);
     let res = run_app(&mut terminal, &mut app);
 
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture,
-        DisableFocusChange,
-        DisableBracketedPaste
-    )?;
+    if idun_on {
+        terminal.clear()?;
+        disable_raw_mode()?;
+    } else {
+        disable_raw_mode()?;
+        execute!(
+            terminal.backend_mut(),
+            LeaveAlternateScreen,
+            DisableMouseCapture,
+            DisableFocusChange,
+            DisableBracketedPaste
+        )?;
+    }
     terminal.show_cursor()?;
 
     if let Err(err) = res {
@@ -453,12 +465,105 @@ fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
     }
 }
 
+/// One byte from stdin, with no userspace buffer.
+///
+/// `std::io::stdin()` is a `BufReader`. Filling that buffer would hide the
+/// rest of an escape sequence from the next readiness check. `event::read`
+/// is not used here: crossterm drops the lowercase arrow bytes this terminal
+/// sends.
+fn read_stdin_byte() -> std::io::Result<u8> {
+    use std::os::fd::AsRawFd;
+    let fd = std::io::stdin().as_raw_fd();
+    let mut buf = [0u8; 1];
+    loop {
+        // SAFETY: `fd` is this process's stdin, and `buf` is a one-byte stack slot
+        // that outlives the call.
+        let n = unsafe { raw_stdio::read(fd, buf.as_mut_ptr().cast(), 1) };
+        if n == 1 {
+            return Ok(buf[0]);
+        }
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "stdin closed",
+            ));
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(err);
+    }
+}
+
+/// Wait until stdin is readable. This is `poll(2)` on fd 0, not
+/// `crossterm::event::poll`: that call reads the tty and throws away bytes
+/// its parser does not know, including `ESC [ a`.
+fn stdin_is_ready(timeout: Duration) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let fd = std::io::stdin().as_raw_fd();
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let millis = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+        let mut fds = [raw_stdio::PollFd {
+            fd,
+            events: raw_stdio::POLLIN,
+            revents: 0,
+        }];
+        // SAFETY: `fds` is one stack `pollfd` and the count is 1.
+        let rc = unsafe { raw_stdio::poll(fds.as_mut_ptr(), 1, millis) };
+        if rc > 0 {
+            // Readable, or hung up. A later `read_stdin_byte` returns the byte or EOF.
+            return Ok(fds[0].revents != 0);
+        }
+        if rc == 0 {
+            return Ok(false);
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::Interrupted && !left.is_zero() {
+            continue;
+        }
+        if err.kind() == std::io::ErrorKind::Interrupted {
+            return Ok(false);
+        }
+        return Err(err);
+    }
+}
+
+mod raw_stdio {
+    #[repr(C)]
+    pub struct PollFd {
+        pub fd: i32,
+        pub events: i16,
+        pub revents: i16,
+    }
+
+    /// Linux `POLLIN`.
+    pub const POLLIN: i16 = 0x001;
+
+    unsafe extern "C" {
+        pub fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+        pub fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
+    }
+}
+
 fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> {
     // Software cursor blink state
     let mut cursor_blink_on = true;
     let mut last_blink = Instant::now();
+    let mut input = idun::Input::new();
+    let mut last_term_size = crossterm::terminal::size().ok();
 
     'outer: loop {
+        if app.idun {
+            if let Ok(size) = crossterm::terminal::size() {
+                if last_term_size != Some(size) {
+                    // `Event::Resize` is a no-op. Ratatui reads the new size on draw.
+                    last_term_size = Some(size);
+                }
+            }
+        }
         // Keep each buffer's notion of the viewport fresh so that the internal
         // adjust_scroll (run on edits/moves) clamps against the *real* height and
         // width instead of stale defaults. Fixes half-screen scroll jumping and
@@ -474,6 +579,12 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
             b.tab_size = tab;
         }
 
+        if app.redraw_all {
+            terminal
+                .clear()
+                .map_err(|e| anyhow::anyhow!("clear error: {}", e))?;
+            app.redraw_all = false;
+        }
         terminal.hide_cursor().ok();
         terminal
             .draw(|f| ui(f, app))
@@ -528,33 +639,59 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                 poll_timeout = poll_timeout.min(remain);
             }
 
-            let first = if event::poll(poll_timeout)? {
-                event::read()?
-            } else if let Some((drow, dcol)) = edge {
-                // Timed out: no input arrived, but we're dragging at an edge.
-                // Advance the viewport one step and re-extend the selection.
-                let vis = app.editor_visible_lines.get().max(1);
-                if drow != 0 {
-                    if app.config.word_wrap {
-                        let buf = app.active_buffer();
-                        let total = crate::wrap::total_screen_rows(
-                            &buf.rope,
-                            buf.visible_width,
-                            app.config.tab_size,
-                        );
-                        app.active_buffer_mut().scroll_wrapped(drow, total);
-                    } else {
-                        app.active_buffer_mut().scroll(drow);
-                        app.active_buffer_mut().clamp_scroll(vis);
+            let mut events = Vec::new();
+            let timed_out = if app.idun {
+                // Bytes only. `event::poll` / `event::read` would take the same
+                // stdin and drop a lowercase arrow before `read_stdin_byte`.
+                if stdin_is_ready(poll_timeout)? {
+                    let byte = read_stdin_byte()?;
+                    events.extend(input.push(byte).into_iter().map(Event::Key));
+                    while stdin_is_ready(Duration::ZERO)? {
+                        let byte = read_stdin_byte()?;
+                        events.extend(input.push(byte).into_iter().map(Event::Key));
                     }
+                    false
+                } else if let Some(key) = input.flush() {
+                    events.push(Event::Key(key));
+                    false
+                } else {
+                    true
                 }
-                if dcol != 0 && !app.config.word_wrap {
-                    app.active_buffer_mut().scroll_horizontal(dcol);
+            } else if event::poll(poll_timeout)? {
+                events.push(event::read()?);
+                while event::poll(Duration::ZERO)? {
+                    events.push(event::read()?);
                 }
-                extend_drag_to_mouse(app);
-                let _ = app.check_external_changes();
-                break 'wait;
+                false
             } else {
+                true
+            };
+            if timed_out {
+                if let Some((drow, dcol)) = edge {
+                    // Timed out: no input arrived, but we're dragging at an edge.
+                    // Advance the viewport one step and re-extend the selection.
+                    let vis = app.editor_visible_lines.get().max(1);
+                    if drow != 0 {
+                        if app.config.word_wrap {
+                            let buf = app.active_buffer();
+                            let total = crate::wrap::total_screen_rows(
+                                &buf.rope,
+                                buf.visible_width,
+                                app.config.tab_size,
+                            );
+                            app.active_buffer_mut().scroll_wrapped(drow, total);
+                        } else {
+                            app.active_buffer_mut().scroll(drow);
+                            app.active_buffer_mut().clamp_scroll(vis);
+                        }
+                    }
+                    if dcol != 0 && !app.config.word_wrap {
+                        app.active_buffer_mut().scroll_horizontal(dcol);
+                    }
+                    extend_drag_to_mouse(app);
+                    let _ = app.check_external_changes();
+                    break 'wait;
+                }
                 // Disk poll and the spell-settle wake also land here. Toggle the
                 // caret only when its own interval has elapsed, then redraw so
                 // a held underline can appear without another key.
@@ -564,10 +701,10 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                 }
                 let _ = app.check_external_changes();
                 break 'wait;
-            };
-            let mut events = vec![first];
-            while event::poll(Duration::ZERO)? {
-                events.push(event::read()?);
+            }
+            if events.is_empty() {
+                // A partial escape is held in `input` until the next byte or flush.
+                continue 'wait;
             }
 
             let hover_before = hover_visual(app);
@@ -3845,7 +3982,7 @@ mod plus_button_hit_test_tests {
     fn plus_button_stays_aligned_as_tabs_accumulate() {
         for n in 1..=4usize {
             // App::new starts with one placeholder buffer; add tabs to reach N.
-            let mut app = App::new(&[]);
+            let mut app = App::new(&[], false);
             while app.buffers.len() < n {
                 app.new_tab();
             }
@@ -3868,7 +4005,7 @@ mod plus_button_hit_test_tests {
 
     #[test]
     fn plus_stays_clickable_when_tabs_overflow() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         while app.buffers.len() < 8 {
             app.new_tab();
         }
@@ -3882,7 +4019,7 @@ mod plus_button_hit_test_tests {
 
     #[test]
     fn plus_last_cell_stays_clickable_when_tabs_overflow() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         while app.buffers.len() < 8 {
             app.new_tab();
         }
@@ -3896,7 +4033,7 @@ mod plus_button_hit_test_tests {
 
     #[test]
     fn header_last_col_is_not_the_editor_scrollbar() {
-        let app = App::new(&[]);
+        let app = App::new(&[], false);
         // 80 columns, line numbers on: text is 73 wide and the bar is column 79.
         app.editor_visible_width.set(73);
         assert!(!is_editor_vscrollbar_col(&app, 79, 0));
@@ -3905,7 +4042,7 @@ mod plus_button_hit_test_tests {
 
     #[test]
     fn click_right_arrow_advances_tab_scroll() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         while app.buffers.len() < 8 {
             app.new_tab();
         }
@@ -3922,7 +4059,7 @@ mod plus_button_hit_test_tests {
 
     #[test]
     fn click_visible_tab_activates_it() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.clamp_tab_strip(80);
         let names = app.tab_names();
@@ -3934,7 +4071,7 @@ mod plus_button_hit_test_tests {
 
     #[test]
     fn middle_click_on_non_active_tab_closes_it_and_shifts_active() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.new_tab();
         assert_eq!(app.buffers.len(), 3);
@@ -3959,7 +4096,7 @@ mod plus_button_hit_test_tests {
 
     #[test]
     fn middle_click_does_not_activate_the_tab() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.new_tab();
         app.new_tab();
         assert_eq!(app.buffers.len(), 3);
@@ -3995,7 +4132,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn ctrl_q_allowed_when_configure_is_open() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
         assert!(matches!(
             popup_ctrl_action(KeyCode::Char('q'), &app),
@@ -4009,7 +4146,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn ctrl_h_allowed_only_in_file_browser() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
         assert!(popup_ctrl_action(KeyCode::Char('h'), &app).is_none());
         app.close_configure();
@@ -4023,7 +4160,7 @@ mod popup_focus_key_tests {
     }
 
     fn confirm_quit_app() -> App {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("unsaved");
         app.request_quit();
         assert!(app.show_confirm);
@@ -4059,7 +4196,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_help_f1_and_esc_close_help() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_help();
         assert!(app.show_help);
         handle_help_key(KeyCode::F(1), &mut app);
@@ -4073,7 +4210,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_help_tab_resets_scroll() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_help();
         app.help_content_scroll.0 = 40;
         handle_help_key(KeyCode::Tab, &mut app);
@@ -4083,7 +4220,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_help_down_increases_scroll_on_shortcuts() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_help();
         handle_help_key(KeyCode::Down, &mut app);
         assert!(app.help_content_scroll.0 >= 1);
@@ -4094,7 +4231,7 @@ mod popup_focus_key_tests {
         use crate::ui::popups::file_browser::BrowserEntry;
         use std::path::PathBuf;
 
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.open_file_browser();
         let cwd = app.browser_cwd.clone();
@@ -4132,7 +4269,7 @@ mod popup_focus_key_tests {
         use crate::ui::popups::file_browser::BrowserEntry;
         use std::path::PathBuf;
 
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.open_file_browser();
         // 100 files, viewport ~15 rows
@@ -4186,7 +4323,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_help_tab_click_resets_scroll() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_help();
         app.help_content_scroll.0 = 40;
         let popup = popups::help::help_rect(term_area());
@@ -4198,7 +4335,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_file_dialog_tab_cycles_footer_buttons() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         assert_eq!(app.file_dialog_selected, 0);
 
@@ -4219,7 +4356,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_file_browser_tab_from_list_focuses_first_button() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.open_file_browser();
         app.browser_button_selected = popups::file_browser::FOCUS_LIST;
@@ -4229,7 +4366,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_file_browser_tab_from_list_in_save_focuses_name_field() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(true);
         app.open_file_browser();
         app.browser_button_selected = popups::file_browser::FOCUS_LIST;
@@ -4264,7 +4401,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_file_browser_delete_removes_selected_recent() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.open_file_browser();
         app.browser_mode = popups::file_browser::BrowserMode::Recent;
@@ -4287,7 +4424,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_file_browser_backspace_removes_recent_when_list_focused() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.open_file_browser();
         app.browser_mode = popups::file_browser::BrowserMode::Recent;
@@ -4301,7 +4438,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_file_browser_backspace_still_goes_up_in_dir_mode() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.open_file_browser();
         app.browser_mode = popups::file_browser::BrowserMode::Dir;
@@ -4312,7 +4449,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_file_browser_delete_ignored_when_footer_focused() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.open_file_browser();
         app.browser_mode = popups::file_browser::BrowserMode::Recent;
@@ -4326,7 +4463,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_file_browser_click_on_recent_x_removes_without_opening() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_file_dialog(false);
         app.open_file_browser();
         app.browser_mode = popups::file_browser::BrowserMode::Recent;
@@ -4361,7 +4498,7 @@ mod popup_focus_key_tests {
     fn handle_themes_key_edit_mode_types_list_shortcuts_into_name() {
         use popups::themes::{EditFocus, ThemesMode};
 
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_themes();
         assert_eq!(app.themes_mode, ThemesMode::List);
 
@@ -4390,7 +4527,7 @@ mod popup_focus_key_tests {
     fn handle_themes_edit_scrollbar_click_scrolls_without_changing_role() {
         use popups::themes::ThemesMode;
 
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_themes();
         handle_themes_key(KeyCode::Char('e'), &mut app);
         assert_eq!(app.themes_mode, ThemesMode::Edit);
@@ -4417,7 +4554,7 @@ mod popup_focus_key_tests {
 
     #[test]
     fn handle_themes_edit_role_label_click_still_selects() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_themes();
         handle_themes_key(KeyCode::Char('e'), &mut app);
         let popup = popups::themes::edit_rect(term_area());
@@ -4435,7 +4572,7 @@ mod popup_focus_key_tests {
     fn leaving_themes_edit_clears_popup_scrollbar_drag() {
         use popups::themes::ThemesMode;
 
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_themes();
         handle_themes_key(KeyCode::Char('e'), &mut app);
         let popup = popups::themes::edit_rect(term_area());
@@ -4472,7 +4609,7 @@ mod popup_focus_key_tests {
                 .as_nanos()
         ));
         std::fs::write(&p, "one\n").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.auto_reload_all = false;
         app.open_file_in_tab(&p).unwrap();
         std::fs::write(&p, "two!\n").unwrap();
@@ -4512,7 +4649,7 @@ mod wheel_target_tests {
 
     #[test]
     fn wheel_target_is_focused_popup_not_editor() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         assert_eq!(wheel_target(&app, 0, 10), WheelTarget::Editor);
         app.open_themes();
         assert_eq!(wheel_target(&app, 0, 10), WheelTarget::Themes);
@@ -4532,7 +4669,7 @@ mod wheel_target_tests {
 
     #[test]
     fn wheel_over_overflowing_tab_strip_is_tab_strip() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         while app.buffers.len() < 8 {
             app.new_tab();
         }
@@ -4548,7 +4685,7 @@ mod wheel_target_tests {
     fn header_click_snaps_a_wheeled_symbol_list_back_to_the_caret() {
         use crate::symbols::{Symbol, SymbolKind};
         use crate::ui::side_panel::PanelKind;
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(
             (0..30)
                 .map(|line| Symbol {
@@ -4581,7 +4718,7 @@ mod wheel_target_tests {
 
     #[test]
     fn wheel_over_a_side_panel_does_not_scroll_the_editor() {
-        let app = App::new(&[]);
+        let app = App::new(&[], false);
         app.left_panel_area
             .set(ratatui::layout::Rect::new(0, 1, 24, 10));
         assert_eq!(
@@ -4609,7 +4746,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn update_hover_clears_buried_popup_fields() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
         app.configure_row_hover = Some(0);
         app.configure_button_hover = Some(1);
@@ -4625,7 +4762,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn word_count_click_consumes_and_does_not_move_editor_cursor() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("hello world");
         let cursor_before = app.active_buffer().cursor;
         app.editor_visible_lines.set(40);
@@ -4651,7 +4788,7 @@ mod popup_mouse_focus_tests {
                 .as_nanos()
         ));
         std::fs::write(&p, "one\n").unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.auto_reload_all = false;
         app.open_file_in_tab(&p).unwrap();
         std::fs::write(&p, "two!\n").unwrap();
@@ -4675,7 +4812,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn update_hover_highlights_project_picker_footer_button() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.show_project_picker();
         assert_eq!(app.popup_focus(), Some(PopupFocus::ProjectFolder));
 
@@ -4702,7 +4839,7 @@ mod popup_mouse_focus_tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.recent_projects = vec![root.display().to_string()];
         app.show_project_picker();
         app.project_picker.as_mut().unwrap().button = 0;
@@ -4725,7 +4862,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn leftover_menu_item_click_ignored_when_popup_focused() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("unsaved");
         app.active_menu = Some("File".into());
         app.menu_selected = 0;
@@ -4744,7 +4881,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn tools_menu_find_opens_query_and_index_1_is_word_count() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
         app.menu_selected = 0;
         handle_menu_action(&mut app);
@@ -4754,7 +4891,7 @@ mod popup_mouse_focus_tests {
             crate::ui::find::FindFocus::Query
         );
 
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
         app.menu_selected = 1;
         handle_menu_action(&mut app);
@@ -4764,7 +4901,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn tools_menu_spelling_stays_at_index_6_and_dictionary_is_7() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().language = crate::buffer::Language::Plain;
         app.active_buffer_mut().insert("zzzxnotaword");
         app.config.set_spellcheck(true);
@@ -4775,7 +4912,7 @@ mod popup_mouse_focus_tests {
         assert!(app.spelling.is_some(), "{:?}", app.format_status);
         assert!(app.dictionary.is_none());
 
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
         app.menu_selected = 7;
         handle_menu_action(&mut app);
@@ -4804,7 +4941,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn a_rust_file_lists_main_from_the_scanner() {
         use crate::ui::side_panel::PanelKind;
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(
             "fn main() {}\n",
             Some(std::path::PathBuf::from("main.rs")),
@@ -4819,7 +4956,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn function_list_opens_on_the_left_and_variables_take_the_right() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.active_menu = Some("Tools".into());
         app.menu_selected = 8;
@@ -4838,7 +4975,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn plain_file_does_not_open_a_symbol_list() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
         app.menu_selected = 8;
         handle_menu_action(&mut app);
@@ -4852,7 +4989,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn enter_jumps_to_the_name_and_esc_leaves_the_list_open() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         *app.active_buffer_mut() =
             crate::buffer::Buffer::from_str("fn main() {}\nlet count = 1;\n", None);
         app.symbol_override = Some(sample_symbols());
@@ -4883,7 +5020,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn bracket_keys_resize_the_focused_panel_only() {
         use crate::ui::side_panel::{PanelKind, Side, PANEL_COLS};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.header_width.set(100);
         app.toggle_symbol_list(PanelKind::Functions);
@@ -4905,7 +5042,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn right_arrow_swaps_the_two_lists() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.toggle_symbol_list(PanelKind::Functions);
         app.toggle_symbol_list(PanelKind::Variables);
@@ -4921,7 +5058,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn a_narrow_window_refuses_the_second_list() {
         use crate::ui::side_panel::PanelKind;
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.header_width.set(60);
         app.toggle_symbol_list(PanelKind::Functions);
@@ -4942,7 +5079,7 @@ mod popup_mouse_focus_tests {
     fn alt_left_refocuses_the_open_list_after_esc() {
         use crate::symbols::{Symbol, SymbolKind};
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(vec![
             Symbol {
                 name: "main".into(),
@@ -4989,7 +5126,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn alt_right_does_nothing_when_that_side_is_empty() {
         use crate::ui::side_panel::PanelKind;
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.active_buffer_mut().insert("abc");
         let cursor = app.active_buffer().cursor;
@@ -5009,7 +5146,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn alt_arrows_move_focus_between_open_lists() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.toggle_symbol_list(PanelKind::Functions);
         app.toggle_symbol_list(PanelKind::Variables);
@@ -5034,7 +5171,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn alt_left_with_no_list_leaves_focus_unset() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("abc");
         let cursor = app.active_buffer().cursor;
         app.active_menu = Some("File".into());
@@ -5063,7 +5200,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn alt_left_closes_the_menu_when_it_focuses_a_list() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.toggle_symbol_list(PanelKind::Functions);
         let esc = crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
@@ -5084,7 +5221,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn alt_left_focuses_the_list_while_find_stays_open() {
         use crate::ui::side_panel::{PanelKind, Side};
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.toggle_symbol_list(PanelKind::Functions);
         let esc = crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
@@ -5137,7 +5274,7 @@ mod popup_mouse_focus_tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(80);
         app.open_project_at(&root).unwrap();
         app.close_side(Side::Left);
@@ -5163,7 +5300,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn file_menu_open_project_folder_opens_the_picker() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_menu = Some("File".into());
         app.menu_selected = 2;
         handle_menu_action(&mut app);
@@ -5189,7 +5326,7 @@ mod popup_mouse_focus_tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.header_width.set(80);
         app.open_project_at(&root).unwrap();
         std::fs::write(root.join("new.rs"), "").unwrap();
@@ -5216,7 +5353,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn edit_menu_undo_then_redo_restores_typed_text() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("ab");
         app.active_menu = Some("Edit".into());
         app.menu_selected = 0;
@@ -5231,7 +5368,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn edit_menu_cut_selection_then_paste_restores_it() {
         let _guard = clipboard_lock();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("abcdef");
         app.active_buffer_mut().selection = Some(2..4);
         app.active_menu = Some("Edit".into());
@@ -5248,7 +5385,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn edit_menu_select_all_copy_paste_duplicates() {
         let _guard = clipboard_lock();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("hi");
         app.active_menu = Some("Edit".into());
         app.menu_selected = 5;
@@ -5269,7 +5406,7 @@ mod popup_mouse_focus_tests {
     #[test]
     fn edit_menu_cut_without_selection_copies_the_line() {
         let _guard = clipboard_lock();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("ab\n");
         // insert lands on the empty line after the newline. The line Ropey
         // returns with that newline is the previous one.
@@ -5294,7 +5431,7 @@ mod popup_mouse_focus_tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.dictionary_path_override = Some(dir.join("dictionary.txt"));
         app.open_dictionary();
         app.dictionary_begin_add();
@@ -5335,9 +5472,9 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn configure_tab_size_mouse_arrows_step_up_and_down() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.open_configure();
-        // Pin in-memory only: App::new() loads the user's XDG config, which may
+        // Pin in-memory only: App::new(, false) loads the user's XDG config, which may
         // not be the crate default of 4. Clicks persist via set_tab_size; restore
         // the original value when the test finishes.
         let saved_tab = app.config.tab_size;
@@ -5403,7 +5540,7 @@ mod editor_mouse_click_scroll_tests {
             .map(|_| "x".repeat(40))
             .collect::<Vec<_>>()
             .join("\n");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = true;
         app.config.tab_size = 4;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&text, None);
@@ -5455,7 +5592,7 @@ mod editor_mouse_click_scroll_tests {
             .map(|i| format!("line{i}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&text, None);
         app.editor_visible_lines.set(20);
@@ -5474,7 +5611,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn hardware_cursor_hidden_when_view_row_past_viewport() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         app.editor_visible_lines.set(20);
         let b = app.active_buffer_mut();
@@ -5523,7 +5660,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn hardware_cursor_y_is_inside_editor_for_last_visible_row() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(
             &(0..30)
@@ -5544,7 +5681,7 @@ mod editor_mouse_click_scroll_tests {
     }
 
     fn long_line_app() -> App {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&"x".repeat(80), None);
         app.editor_visible_lines.set(20);
@@ -5588,7 +5725,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn hardware_cursor_x_stays_in_text_area_at_eol_when_hscroll_clamped() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&"x".repeat(80), None);
         app.editor_visible_lines.set(20);
@@ -5656,7 +5793,7 @@ mod editor_mouse_click_scroll_tests {
         // vertical bar's column with `┘`.
         let backend = TestBackend::new(80, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&"x".repeat(200), None);
         terminal.draw(|f| ui(f, &mut app)).unwrap();
@@ -5698,7 +5835,7 @@ mod editor_mouse_click_scroll_tests {
     fn hidden_line_numbers_paint_text_at_column_zero() {
         let backend = TestBackend::new(80, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.show_line_numbers = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str("HELLO", None);
         terminal.draw(|f| ui(f, &mut app)).unwrap();
@@ -5716,7 +5853,7 @@ mod editor_mouse_click_scroll_tests {
     fn shown_line_numbers_keep_six_column_gutter() {
         let backend = TestBackend::new(80, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.show_line_numbers = true;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str("HELLO", None);
         terminal.draw(|f| ui(f, &mut app)).unwrap();
@@ -5730,7 +5867,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn hardware_cursor_x_tracks_live_gutter_width() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         app.config.show_line_numbers = true;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str("HELLO", None);
@@ -5746,7 +5883,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn click_at_column_zero_places_caret_when_gutter_hidden() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.show_line_numbers = false;
         app.config.word_wrap = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str("HELLO", None);
@@ -5767,7 +5904,7 @@ mod editor_mouse_click_scroll_tests {
         // continuation row must start at x=0, not x=6.
         let backend = TestBackend::new(40, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.show_line_numbers = false;
         app.config.word_wrap = true;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&"A".repeat(80), None);
@@ -5792,7 +5929,7 @@ mod editor_mouse_click_scroll_tests {
     fn wrap_continuation_indents_when_gutter_shown() {
         let backend = TestBackend::new(40, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.show_line_numbers = true;
         app.config.word_wrap = true;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&"A".repeat(80), None);
@@ -5813,7 +5950,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn click_in_gutter_does_not_move_caret_when_numbers_shown() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.show_line_numbers = true;
         app.config.word_wrap = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str("HELLO", None);
@@ -5836,7 +5973,7 @@ mod editor_mouse_click_scroll_tests {
     fn both_panels_on_80_shift_the_editor_and_keep_the_bar_off_the_edge() {
         let backend = TestBackend::new(80, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         app.left_panel = Some(crate::ui::side_panel::PanelKind::Functions);
         app.right_panel = Some(crate::ui::side_panel::PanelKind::Variables);
@@ -5878,7 +6015,7 @@ mod editor_mouse_click_scroll_tests {
         // Both lists stay. The right one draws at the 12-column floor.
         let backend = TestBackend::new(60, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.left_panel = Some(crate::ui::side_panel::PanelKind::Functions);
         app.right_panel = Some(crate::ui::side_panel::PanelKind::Variables);
         terminal.draw(|f| ui(f, &mut app)).unwrap();
@@ -5897,7 +6034,7 @@ mod editor_mouse_click_scroll_tests {
         // 40 columns still holds one list. It draws at 16, leaving the editor 24.
         let backend = TestBackend::new(40, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.left_panel = Some(crate::ui::side_panel::PanelKind::Functions);
         terminal.draw(|f| ui(f, &mut app)).unwrap();
         assert_eq!(
@@ -5910,7 +6047,7 @@ mod editor_mouse_click_scroll_tests {
         // 35 columns cannot hold a 12-column list and a 24-column editor.
         let backend = TestBackend::new(35, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.left_panel = Some(crate::ui::side_panel::PanelKind::Functions);
         terminal.draw(|f| ui(f, &mut app)).unwrap();
         assert_eq!(app.left_panel, None);
@@ -5922,7 +6059,7 @@ mod editor_mouse_click_scroll_tests {
     fn project_panel_is_36_columns_and_shrinks_beside_a_list_on_80() {
         let backend = TestBackend::new(100, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.left_panel = Some(crate::ui::side_panel::PanelKind::Project);
         app.right_panel = Some(crate::ui::side_panel::PanelKind::Variables);
         terminal.draw(|f| ui(f, &mut app)).unwrap();
@@ -5940,7 +6077,7 @@ mod editor_mouse_click_scroll_tests {
         // so the variable list can keep 24 and the editor can keep 24.
         let backend = TestBackend::new(80, 12);
         let mut terminal = Terminal::new(backend).unwrap();
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.left_panel = Some(crate::ui::side_panel::PanelKind::Project);
         app.right_panel = Some(crate::ui::side_panel::PanelKind::Variables);
         terminal.draw(|f| ui(f, &mut app)).unwrap();
@@ -5961,7 +6098,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn click_in_the_left_panel_does_not_move_the_caret() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str("HELLO", None);
         app.active_buffer_mut().cursor = 5;
         app.left_panel = Some(crate::ui::side_panel::PanelKind::Functions);
@@ -5981,7 +6118,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn hardware_cursor_x_includes_the_left_panel() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         *app.active_buffer_mut() = crate::buffer::Buffer::from_str("HELLO", None);
         app.editor_visible_lines.set(20);
@@ -5993,7 +6130,7 @@ mod editor_mouse_click_scroll_tests {
 
     #[test]
     fn right_panel_click_is_not_the_vertical_bar() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.right_panel = Some(crate::ui::side_panel::PanelKind::Variables);
         app.editor_origin_x.set(0);
         // 56 editor columns on an 80-wide terminal: text 49, bar at column 55.
@@ -6081,12 +6218,27 @@ mod startup_tests {
 }
 
 #[cfg(test)]
+mod idun_app_tests {
+    use super::App;
+
+    #[test]
+    fn idun_app_wraps_and_uses_the_ansi_theme_without_saving() {
+        let app = App::new(&[], true);
+        assert!(app.idun);
+        assert!(app.config.word_wrap);
+        assert_eq!(app.theme.name, "idun");
+        assert!(!app.select_latched);
+        assert!(!app.redraw_all);
+    }
+}
+
+#[cfg(test)]
 mod bracketed_paste_tests {
     use super::*;
 
     #[test]
     fn bracketed_paste_is_one_undo() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         apply_bracketed_paste(&mut app, "one\r\ntwo");
         assert_eq!(app.active_buffer().text(), "keepone\ntwo");
@@ -6098,7 +6250,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_replaces_a_selection_in_one_undo() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("abcdef");
         app.active_buffer_mut().selection = Some(2..4);
         apply_bracketed_paste(&mut app, "XY");
@@ -6110,7 +6262,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_into_find_replace_leaves_the_query() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.toggle_find();
         let fs = app.find_state.as_mut().unwrap();
         fs.focus = crate::ui::find::FindFocus::Replace;
@@ -6123,7 +6275,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_into_find_query_leaves_the_buffer() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         app.toggle_find();
         apply_bracketed_paste(&mut app, "hello\nworld");
@@ -6133,7 +6285,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_in_find_command_mode_is_ignored() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         app.toggle_find();
         app.find_state.as_mut().unwrap().focus = crate::ui::find::FindFocus::Command;
@@ -6144,7 +6296,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_while_a_menu_is_open_leaves_the_buffer() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         app.active_menu = Some("Edit".into());
         apply_bracketed_paste(&mut app, "nope");
@@ -6153,7 +6305,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_while_confirm_is_open_leaves_the_buffer() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         app.show_confirm_dialog("Quit with unsaved changes?", "quit");
         apply_bracketed_paste(&mut app, "yes");
@@ -6163,7 +6315,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_into_the_file_dialog_keeps_a_path() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         app.show_file_dialog(false);
         apply_bracketed_paste(&mut app, "/tmp/a.txt\n");
@@ -6173,7 +6325,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_into_the_save_name_field() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         app.show_file_dialog(true);
         app.open_file_browser();
@@ -6186,7 +6338,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_into_the_dictionary_field() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         app.open_dictionary();
         app.dictionary_begin_add();
@@ -6203,7 +6355,7 @@ mod bracketed_paste_tests {
 
     #[test]
     fn bracketed_paste_into_the_theme_name() {
-        let mut app = App::new(&[]);
+        let mut app = App::new(&[], false);
         app.active_buffer_mut().insert("keep");
         app.open_themes();
         themes_popup_start_edit(&mut app, true);
