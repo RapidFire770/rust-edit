@@ -466,10 +466,13 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         dim,
     ));
 
-    let block = Block::default()
+    let mut block = Block::default()
         .title(" Dictionary ")
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
     f.render_widget(Clear, popup);
     f.render_widget(Paragraph::new(lines).block(block).style(dim), popup);
     if overflowing {
@@ -527,10 +530,13 @@ fn render_editor(
     } else {
         " Edit word "
     };
-    let block = Block::default()
+    let mut block = Block::default()
         .title(title)
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
     f.render_widget(Clear, popup);
     f.render_widget(Paragraph::new(lines).block(block).style(dim), popup);
 }

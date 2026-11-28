@@ -39,10 +39,13 @@ pub fn button_row_y(popup: Rect) -> u16 {
 
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let popup = reload_rect(area, &app.reload_message, app.idun);
-    let block = Block::default()
+    let mut block = Block::default()
         .title("Reload")
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let labels = button_labels();
     let is_primary = [true, false, false];

@@ -204,6 +204,46 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
     ]
 }
 
+fn idun_help_rows() -> &'static [Row<'static>] {
+    &[
+        ("Arrows", "Move the caret"),
+        ("←", "Esc"),
+        ("DEL", "Backspace"),
+        ("HOME", "Delete forward"),
+        ("STOP", "Copy"),
+        ("Ctrl+I", "Tab"),
+        ("Ctrl+B", "Toggle the selection"),
+        ("Ctrl+K", "Toggle comment"),
+        ("Ctrl+P", "Open the menu"),
+        ("Ctrl+G", "Help"),
+        ("Ctrl+L", "Redraw the screen"),
+        ("Ctrl+Q", "Quit"),
+        ("Ctrl+S", "Save"),
+        ("Ctrl+F", "Find"),
+        ("Ctrl+Z", "Undo"),
+        ("Ctrl+Y", "Redo"),
+        ("Ctrl+X/C/V", "Cut, copy, paste"),
+        ("Ctrl+U/E", "Line start and end"),
+        ("Ctrl+T/D", "Page up and page down"),
+        ("Ctrl+J", "Dedent"),
+        ("Ctrl+N/O/W", "New, open, and close tab"),
+        ("Save As", "On the File menu"),
+        ("Word wrap", "On the Tools menu"),
+        ("Format", "On the Tools menu"),
+        ("Spelling", "On the Tools menu"),
+        ("Dictionary", "On the Tools menu"),
+        ("F1–F8 and Alt", "do not arrive"),
+    ]
+}
+
+fn idun_help_text() -> String {
+    idun_help_rows()
+        .iter()
+        .map(|(key, desc)| format!("{key} {desc}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn languages_rows() -> Vec<Row<'static>> {
     vec![
         ("Bash / Shell", ".sh, .bash, .zsh, .fish"),
@@ -308,10 +348,18 @@ pub fn help_scrollbar_rect(popup: Rect) -> Rect {
     )
 }
 
-pub fn help_overflow_bar(tab: HelpTab, popup: Rect, scroll_row: u16) -> OverflowBar {
+fn displayed_help_lines(tab: HelpTab, idun: bool) -> usize {
+    if idun {
+        idun_help_rows().len()
+    } else {
+        help_body_line_count(tab)
+    }
+}
+
+pub fn help_overflow_bar(tab: HelpTab, popup: Rect, scroll_row: u16, idun: bool) -> OverflowBar {
     let body = help_body_area(popup);
     OverflowBar {
-        total: help_body_line_count(tab),
+        total: displayed_help_lines(tab, idun),
         position: scroll_row as usize,
         viewport: body.height as usize,
     }
@@ -328,8 +376,9 @@ pub fn help_click_is_scrollbar(
     popup: Rect,
     tab: HelpTab,
     scroll_row: u16,
+    idun: bool,
 ) -> bool {
-    let bar = help_overflow_bar(tab, popup, scroll_row);
+    let bar = help_overflow_bar(tab, popup, scroll_row, idun);
     if !bar.overflowing() {
         return false;
     }
@@ -341,9 +390,9 @@ pub fn help_click_is_scrollbar(
         && y < (sb.y + sb.height) as usize
 }
 
-pub fn clamp_help_scroll(scroll: u16, tab: HelpTab, popup: Rect) -> u16 {
+pub fn clamp_help_scroll(scroll: u16, tab: HelpTab, popup: Rect, idun: bool) -> u16 {
     let vis = help_body_area(popup).height as usize;
-    let total = help_body_line_count(tab);
+    let total = displayed_help_lines(tab, idun);
     let max = total.saturating_sub(vis);
     (scroll as usize).min(max) as u16
 }
@@ -415,6 +464,23 @@ fn help_body_lines(tab: HelpTab, theme: &Theme) -> Vec<Line<'static>> {
     lines
 }
 
+fn idun_help_lines(theme: &Theme) -> Vec<Line<'static>> {
+    let dim = Style::default().fg(Color::from(&theme.editor_fg));
+    let key_style = Style::default()
+        .fg(Color::from(&theme.string))
+        .add_modifier(Modifier::BOLD);
+    idun_help_rows()
+        .iter()
+        .map(|(key, desc)| {
+            let mut row = vec![Span::raw("  "), Span::styled(*key, key_style)];
+            let pad = 28usize.saturating_sub(key.chars().count());
+            row.push(Span::raw(" ".repeat(pad + 2)));
+            row.push(Span::styled(*desc, dim));
+            Line::from(row)
+        })
+        .collect()
+}
+
 pub fn render(
     f: &mut Frame,
     area: Rect,
@@ -426,38 +492,47 @@ pub fn render(
     let popup = help_rect(area, idun);
     let inner = help_inner(popup);
     let body = help_body_area(popup);
-    let scroll_y = clamp_help_scroll(scroll.0, tab, popup);
-    let bar = help_overflow_bar(tab, popup, scroll_y);
+    let scroll_y = clamp_help_scroll(scroll.0, tab, popup, idun);
+    let bar = help_overflow_bar(tab, popup, scroll_y, idun);
 
     let accent = Style::default()
         .fg(Color::from(&theme.accent))
         .add_modifier(Modifier::BOLD);
     let dim = Style::default().fg(Color::from(&theme.editor_fg));
 
-    let title = format!(" Help — {:?} ", tab);
-    let block = Block::default()
+    let title = if idun {
+        " Help ".to_string()
+    } else {
+        format!(" Help — {:?} ", tab)
+    };
+    let mut block = Block::default()
         .title(title)
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     f.render_widget(Clear, popup);
     f.render_widget(block, popup);
 
-    let tabs = [
-        ("1 Shortcuts", HelpTab::Shortcuts),
-        ("2 Languages", HelpTab::Languages),
-        ("3 About", HelpTab::About),
-    ];
-    let mut tab_spans: Vec<Span> = Vec::new();
-    for (i, (label, t)) in tabs.iter().enumerate() {
-        if i > 0 {
-            tab_spans.push(Span::raw("   "));
+    if !idun {
+        let tabs = [
+            ("1 Shortcuts", HelpTab::Shortcuts),
+            ("2 Languages", HelpTab::Languages),
+            ("3 About", HelpTab::About),
+        ];
+        let mut tab_spans: Vec<Span> = Vec::new();
+        for (i, (label, t)) in tabs.iter().enumerate() {
+            if i > 0 {
+                tab_spans.push(Span::raw("   "));
+            }
+            let s = if *t == tab { accent } else { dim };
+            tab_spans.push(Span::styled(*label, s));
         }
-        let s = if *t == tab { accent } else { dim };
-        tab_spans.push(Span::styled(*label, s));
+        let tab_area = Rect::new(inner.x, inner.y, inner.width, 1.min(inner.height));
+        f.render_widget(Paragraph::new(Line::from(tab_spans)), tab_area);
     }
-    let tab_area = Rect::new(inner.x, inner.y, inner.width, 1.min(inner.height));
-    f.render_widget(Paragraph::new(Line::from(tab_spans)), tab_area);
 
     let content_w = if bar.overflowing() {
         body.width.saturating_sub(1)
@@ -466,7 +541,12 @@ pub fn render(
     };
     let content = Rect::new(body.x, body.y, content_w, body.height);
     if content.height > 0 && content.width > 0 {
-        let para = Paragraph::new(help_body_lines(tab, theme))
+        let lines = if idun {
+            idun_help_lines(theme)
+        } else {
+            help_body_lines(tab, theme)
+        };
+        let para = Paragraph::new(lines)
             .style(Style::default().fg(Color::from(&theme.editor_fg)))
             .scroll((scroll_y, 0));
         f.render_widget(para, content);
@@ -481,11 +561,13 @@ pub fn render(
             inner.width,
             1,
         );
+        let footer = if idun {
+            "Esc closes."
+        } else {
+            "Press F1 or Esc to close. Tab or 1/2/3 to switch sections."
+        };
         f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                "Press F1 or Esc to close. Tab or 1/2/3 to switch sections.",
-                dim,
-            ))),
+            Paragraph::new(Line::from(Span::styled(footer, dim))),
             footer_area,
         );
     }
@@ -511,13 +593,13 @@ mod tests {
         let popup = help_rect(typical_term(), false);
         let vis = help_body_area(popup).height as usize;
         assert!(help_body_line_count(HelpTab::Shortcuts) > vis);
-        assert!(help_overflow_bar(HelpTab::Shortcuts, popup, 0).overflowing());
+        assert!(help_overflow_bar(HelpTab::Shortcuts, popup, 0, false).overflowing());
     }
 
     #[test]
     fn help_scrollbar_hidden_when_about_fits() {
         let popup = help_rect(typical_term(), false);
-        assert!(!help_overflow_bar(HelpTab::About, popup, 0).overflowing());
+        assert!(!help_overflow_bar(HelpTab::About, popup, 0, false).overflowing());
     }
 
     #[test]
@@ -526,9 +608,15 @@ mod tests {
         let vis = help_body_area(popup).height as usize;
         let total = help_body_line_count(HelpTab::Shortcuts);
         let max = total.saturating_sub(vis) as u16;
-        assert_eq!(clamp_help_scroll(0, HelpTab::Shortcuts, popup), 0);
-        assert_eq!(clamp_help_scroll(max, HelpTab::Shortcuts, popup), max);
-        assert_eq!(clamp_help_scroll(u16::MAX, HelpTab::Shortcuts, popup), max);
+        assert_eq!(clamp_help_scroll(0, HelpTab::Shortcuts, popup, false), 0);
+        assert_eq!(
+            clamp_help_scroll(max, HelpTab::Shortcuts, popup, false),
+            max
+        );
+        assert_eq!(
+            clamp_help_scroll(u16::MAX, HelpTab::Shortcuts, popup, false),
+            max
+        );
     }
 
     #[test]
@@ -611,6 +699,52 @@ mod tests {
         let jsonc = rows.iter().position(|row| row.0 == "JSONC").unwrap();
         let latex = rows.iter().position(|row| row.0 == "LaTeX").unwrap();
         assert!(jsonc < kick && kick < latex);
+    }
+
+    #[test]
+    fn idun_help_is_one_commodore_page() {
+        let text = idun_help_text();
+        assert!(text.contains("Ctrl+K"), "{text}");
+        assert!(text.contains("Spelling"), "{text}");
+        assert!(!text.contains("F7"), "{text}");
+        assert!(!text.contains("Alt+F"), "{text}");
+        let mut at = 0;
+        for key in [
+            "Arrows",
+            "←",
+            "DEL",
+            "HOME",
+            "STOP",
+            "Ctrl+I",
+            "Ctrl+B",
+            "Ctrl+K",
+            "Ctrl+P",
+            "Ctrl+G",
+            "Ctrl+L",
+            "Ctrl+Q",
+            "Ctrl+S",
+            "Ctrl+F",
+            "Ctrl+Z",
+            "Ctrl+Y",
+            "Ctrl+X/C/V",
+            "Ctrl+U/E",
+            "Ctrl+T/D",
+            "Ctrl+J",
+            "Ctrl+N/O/W",
+            "Save As",
+            "Word wrap",
+            "Format",
+            "Spelling",
+            "Dictionary",
+            "F1–F8",
+            "Alt",
+        ] {
+            let found = text[at..]
+                .find(key)
+                .unwrap_or_else(|| panic!("missing {key} in {text}"));
+            at += found + key.len();
+        }
+        assert!(text.contains("do not arrive"), "{text}");
     }
 
     fn shortcuts_text() -> String {
@@ -696,14 +830,16 @@ mod tests {
             sb.y as usize,
             popup,
             HelpTab::About,
-            0
+            0,
+            false
         ));
         assert!(help_click_is_scrollbar(
             sb.x as usize,
             sb.y as usize,
             popup,
             HelpTab::Shortcuts,
-            0
+            0,
+            false
         ));
     }
 }

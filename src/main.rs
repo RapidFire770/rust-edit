@@ -294,16 +294,18 @@ fn term_area() -> Rect {
 fn apply_help_scroll(app: &mut App, delta: i32) {
     let popup = popups::help::help_rect(term_area(), app.idun);
     let next = (app.help_content_scroll.0 as i32 + delta).max(0) as u16;
-    app.help_content_scroll.0 = popups::help::clamp_help_scroll(next, app.help_tab, popup);
+    app.help_content_scroll.0 =
+        popups::help::clamp_help_scroll(next, app.help_tab, popup, app.idun);
 }
 
 fn apply_help_scrollbar_at(app: &mut App, y: u16) {
     let popup = popups::help::help_rect(term_area(), app.idun);
     let sb = popups::help::help_scrollbar_rect(popup);
-    let bar = popups::help::help_overflow_bar(app.help_tab, popup, app.help_content_scroll.0);
+    let bar =
+        popups::help::help_overflow_bar(app.help_tab, popup, app.help_content_scroll.0, app.idun);
     if let Some(pos) = bar.target_for_row(y, sb) {
         app.help_content_scroll.0 =
-            popups::help::clamp_help_scroll(pos as u16, app.help_tab, popup);
+            popups::help::clamp_help_scroll(pos as u16, app.help_tab, popup, app.idun);
     }
 }
 
@@ -1070,12 +1072,14 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                             KeyCode::Char('j') | KeyCode::Down if app.active_menu.is_some() => {
                                 let len = crate::ui::header::menu_len(
                                     app.active_menu.as_deref().unwrap_or(""),
+                                    app.idun,
                                 );
                                 app.menu_selected = (app.menu_selected + 1) % len;
                             }
                             KeyCode::Char('k') | KeyCode::Up if app.active_menu.is_some() => {
                                 let len = crate::ui::header::menu_len(
                                     app.active_menu.as_deref().unwrap_or(""),
+                                    app.idun,
                                 );
                                 app.menu_selected = if app.menu_selected == 0 {
                                     len - 1
@@ -1576,7 +1580,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
         None => {
             // Menus are not a PopupFocus; skip them entirely while a popup owns input.
             if let Some(menu_name) = app.active_menu.as_deref() {
-                let dropdown = crate::ui::header::dropdown_rect(term_area, menu_name);
+                let dropdown = crate::ui::header::dropdown_rect(term_area, menu_name, app.idun);
 
                 if x >= dropdown.x
                     && x < dropdown.x + dropdown.width
@@ -1586,7 +1590,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
                     let inner_y = y - dropdown.y;
                     let item_idx = (inner_y as usize).saturating_sub(1);
 
-                    let item_count = crate::ui::header::menu_len(menu_name);
+                    let item_count = crate::ui::header::menu_len(menu_name, app.idun);
 
                     if item_idx < item_count {
                         app.menu_selected = item_idx;
@@ -1864,6 +1868,7 @@ fn handle_help_click(x: usize, y: usize, app: &mut App) {
             popup,
             app.help_tab,
             app.help_content_scroll.0,
+            app.idun,
         ) {
             apply_help_scrollbar_at(app, y as u16);
             app.popup_scrollbar_drag = Some(PopupFocus::Help);
@@ -1910,8 +1915,9 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
             // popup_is_open is false until after handle_menu_action.
             if !app.popup_is_open() {
                 if let Some(ref menu_name) = app.active_menu {
-                    let dropdown = crate::ui::header::dropdown_rect(term_area(), menu_name);
-                    let num_items = crate::ui::header::menu_len(menu_name);
+                    let dropdown =
+                        crate::ui::header::dropdown_rect(term_area(), menu_name, app.idun);
+                    let num_items = crate::ui::header::menu_len(menu_name, app.idun);
                     let in_dropdown = crate::ui::side_panel::point_in(dropdown, x as u16, y as u16);
                     if in_dropdown {
                         let item_row = y.saturating_sub(dropdown.y as usize).saturating_sub(1);
@@ -3548,31 +3554,37 @@ fn handle_header_click(x: usize, app: &mut App) {
 }
 
 fn handle_menu_action(app: &mut App) {
-    let menu = match &app.active_menu {
-        Some(m) => m.as_str(),
+    let menu = match app.active_menu.clone() {
+        Some(m) => m,
         None => return,
     };
-    let idx = app.menu_selected;
-    match (menu, idx) {
-        ("File", 0) => app.new_tab(),
-        ("File", 1) => app.show_file_dialog(false),
-        ("File", 2) => app.show_project_picker(),
-        ("File", 3) => app.toggle_project_browser(),
-        ("File", 4) => {
+    let items = crate::ui::header::menu_items(&menu, app.idun);
+    let Some(label) = items.get(app.menu_selected) else {
+        return;
+    };
+    // `dispatch_label` keeps a trailing ellipsis (`Themes...`). The stem is
+    // the label with that ellipsis removed, so Help cannot land on Themes
+    // when the Settings menu drops the theme editor.
+    match crate::ui::header::dispatch_label(label).trim_end_matches('.') {
+        "New" => app.new_tab(),
+        "Open" => app.show_file_dialog(false),
+        "Open Project Folder" => app.show_project_picker(),
+        "Project Browser" => app.toggle_project_browser(),
+        "Save" => {
             let _ = app.save_current();
         }
-        ("File", 5) => app.show_file_dialog(true),
-        ("File", 6) => app.close_current_tab(),
-        ("File", 7) => app.request_quit(),
-        ("Edit", 0) => app.undo(),
-        ("Edit", 1) => app.redo(),
-        ("Edit", 2) => app.cut(),
-        ("Edit", 3) => {
+        "Save As" => app.show_file_dialog(true),
+        "Close Tab" => app.close_current_tab(),
+        "Quit" => app.request_quit(),
+        "Undo" => app.undo(),
+        "Redo" => app.redo(),
+        "Cut" => app.cut(),
+        "Copy" => {
             app.copy_selection_or_line();
         }
-        ("Edit", 4) => app.paste(),
-        ("Edit", 5) => app.active_buffer_mut().select_all(),
-        ("Tools", 0) => {
+        "Paste" => app.paste(),
+        "Select All" => app.active_buffer_mut().select_all(),
+        "Find & Replace" => {
             if app.find_state.is_none() {
                 app.toggle_find();
             }
@@ -3580,20 +3592,20 @@ fn handle_menu_action(app: &mut App) {
                 fs.focus = FindFocus::Query;
             }
         }
-        ("Tools", 1) => app.compute_and_show_word_count(),
-        ("Tools", 2) => {
+        "Word Count" => app.compute_and_show_word_count(),
+        "Format Document" => {
             app.format_current_document();
         }
-        ("Tools", 3) => app.toggle_word_wrap(),
-        ("Tools", 4) => app.toggle_line_comment(),
-        ("Tools", 5) => app.toggle_spellcheck(),
-        ("Tools", 6) => app.open_spelling(),
-        ("Tools", 7) => app.open_dictionary(),
-        ("Tools", 8) => app.toggle_symbol_list(crate::ui::side_panel::PanelKind::Functions),
-        ("Tools", 9) => app.toggle_symbol_list(crate::ui::side_panel::PanelKind::Variables),
-        ("Settings", 0) => app.open_configure(),
-        ("Settings", 1) => app.open_themes(),
-        ("Settings", 2) => app.open_help(), // Help (F1)
+        "Toggle Word Wrap" => app.toggle_word_wrap(),
+        "Toggle Comment" => app.toggle_line_comment(),
+        "Toggle Spellcheck" => app.toggle_spellcheck(),
+        "Spelling" => app.open_spelling(),
+        "Dictionary" => app.open_dictionary(),
+        "Function List" => app.toggle_symbol_list(crate::ui::side_panel::PanelKind::Functions),
+        "Variables List" => app.toggle_symbol_list(crate::ui::side_panel::PanelKind::Variables),
+        "Configure" => app.open_configure(),
+        "Themes" => app.open_themes(),
+        "Help" => app.open_help(),
         _ => {}
     }
 }
@@ -3894,7 +3906,7 @@ fn ui(f: &mut Frame, app: &mut App) {
     }
     if let Some(find_area) = sides.find {
         if let Some(fs) = &app.find_state {
-            crate::ui::find::render_bar(f, find_area, fs, app.current_theme());
+            crate::ui::find::render_bar(f, find_area, fs, app.current_theme(), app.idun);
         }
     }
     crate::ui::status::render(f, chunks[2], app);
@@ -3959,7 +3971,14 @@ fn ui(f: &mut Frame, app: &mut App) {
     }
 
     if let Some(ref menu) = app.active_menu {
-        crate::ui::header::render_dropdown(f, menu, area, app.current_theme(), app.menu_selected);
+        crate::ui::header::render_dropdown(
+            f,
+            menu,
+            area,
+            app.current_theme(),
+            app.menu_selected,
+            app.idun,
+        );
     }
 
     if app.show_reload {
@@ -5467,7 +5486,7 @@ mod popup_mouse_focus_tests {
 
     #[test]
     fn file_menu_lists_project_items_between_open_and_save() {
-        let items = crate::ui::header::file_menu_items();
+        let items = crate::ui::header::file_menu_items(false);
         assert_eq!(
             items,
             &[

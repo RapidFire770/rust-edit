@@ -60,10 +60,13 @@ pub fn render(
     let title = if is_save { "Save As" } else { "Open File" };
     let popup = file_dialog_rect(area, app.idun);
 
-    let block = Block::default()
+    let mut block = Block::default()
         .title(title)
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let text_style = Style::default().fg(Color::from(&theme.editor_fg));
     let caret_style = crate::ui::text_field::caret_cell_style(theme);

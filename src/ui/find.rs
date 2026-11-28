@@ -81,7 +81,17 @@ pub(crate) fn find_field_spans(
     )
 }
 
-pub fn render_bar(f: &mut Frame, area: Rect, state: &FindState, theme: &crate::theme::Theme) {
+pub fn idun_find_hint() -> &'static str {
+    "Tab: field  n/N: move  r: replace  Esc: close"
+}
+
+pub fn render_bar(
+    f: &mut Frame,
+    area: Rect,
+    state: &FindState,
+    theme: &crate::theme::Theme,
+    idun: bool,
+) {
     let bg = Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White);
     let dim = Style::default()
         .bg(Color::Rgb(50, 50, 70))
@@ -151,15 +161,22 @@ pub fn render_bar(f: &mut Frame, area: Rect, state: &FindState, theme: &crate::t
     }
 
     // Right-side focus/hint depends on mode. In Command mode the nav keys are live.
-    match state.focus {
-        FindFocus::Query => spans.push(Span::styled("« typing query — Tab=next  Esc=close ", dim)),
-        FindFocus::Replace => {
-            spans.push(Span::styled("« typing replace — Tab=cmd  Esc=close ", dim))
+    // Idun uses one ASCII hint; the « hints stay for a normal terminal.
+    if idun {
+        spans.push(Span::styled(idun_find_hint(), dim));
+    } else {
+        match state.focus {
+            FindFocus::Query => {
+                spans.push(Span::styled("« typing query — Tab=next  Esc=close ", dim))
+            }
+            FindFocus::Replace => {
+                spans.push(Span::styled("« typing replace — Tab=cmd  Esc=close ", dim))
+            }
+            FindFocus::Command => spans.push(Span::styled(
+                "« Cmd: n/N=nav  r/Enter=rep  Ctrl+A=all  c/x/w=opts  Tab=query  Esc ",
+                accent,
+            )),
         }
-        FindFocus::Command => spans.push(Span::styled(
-            "« Cmd: n/N=nav  r/Enter=rep  Ctrl+A=all  c/x/w=opts  Tab=query  Esc ",
-            accent,
-        )),
     }
 
     let bar = Paragraph::new(Line::from(spans)).style(bg);
@@ -181,6 +198,14 @@ mod tests {
 
     fn shown(spans: &[Span]) -> String {
         spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn idun_find_hint_is_one_line() {
+        let hint = idun_find_hint();
+        assert_eq!(hint, "Tab: field  n/N: move  r: replace  Esc: close");
+        assert!(hint.chars().count() <= 80);
+        assert!(!hint.contains('«'));
     }
 
     #[test]

@@ -40,10 +40,13 @@ pub fn confirm_button_rects() -> &'static [(&'static str, bool); 2] {
 
 pub fn render_confirm(f: &mut Frame, area: Rect, theme: &Theme, message: &str, app: &crate::App) {
     let popup = confirm_rect(area, message, app.idun);
-    let block = Block::default()
+    let mut block = Block::default()
         .title("Confirm")
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let labels = ["[ Y ] Confirm", "[ N ] Cancel"];
     let is_primary = [true, false];

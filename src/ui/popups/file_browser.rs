@@ -348,10 +348,13 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
         BrowserMode::Recent => " Recent Files ".to_string(),
     };
 
-    let block = Block::default()
+    let mut block = Block::default()
         .title(title)
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let accent = Style::default()
         .fg(Color::from(&theme.accent))

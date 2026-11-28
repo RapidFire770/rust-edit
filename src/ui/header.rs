@@ -230,17 +230,25 @@ pub const MENU_BUTTONS: &[MenuButton] = &[
 pub const MENU_ORDER: [&str; 4] = ["File", "Edit", "Tools", "Settings"];
 pub const MENU_BLOCK_COLS: usize = 34;
 
-pub fn file_menu_items() -> &'static [&'static str] {
-    &[
+pub fn file_menu_items(idun: bool) -> Vec<String> {
+    let save_as = if idun {
+        "Save As"
+    } else {
+        "Save As (Ctrl+Alt+S)"
+    };
+    [
         "New (Ctrl+N)",
         "Open (Ctrl+O)",
         "Open Project Folder",
         "Project Browser",
         "Save (Ctrl+S)",
-        "Save As (Ctrl+Alt+S)",
+        save_as,
         "Close Tab (Ctrl+W)",
         "Quit (Ctrl+Q)",
     ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
 }
 
 pub fn edit_menu_items() -> &'static [&'static str] {
@@ -258,37 +266,75 @@ pub fn edit_menu_items() -> &'static [&'static str] {
 /// actually receives. Format has no portable chord (Ctrl+Shift+F arrives as
 /// Ctrl+F). Find & Replace opens the same bar as Ctrl+F (query focused; Tab
 /// reaches the replace field).
-pub fn tools_menu_items() -> &'static [&'static str] {
-    &[
+pub fn tools_menu_items(idun: bool) -> Vec<String> {
+    let word_count = if idun {
+        "Word Count"
+    } else {
+        "Word Count (Alt+W)"
+    };
+    let wrap = if idun {
+        "Toggle Word Wrap"
+    } else {
+        "Toggle Word Wrap (Alt+Z)"
+    };
+    let comment = if idun {
+        "Toggle Comment (Ctrl+K)"
+    } else {
+        "Toggle Comment (Ctrl+/)"
+    };
+    let spelling = if idun { "Spelling" } else { "Spelling (F7)" };
+    [
         "Find & Replace (Ctrl+F)",
-        "Word Count (Alt+W)",
+        word_count,
         "Format Document",
-        "Toggle Word Wrap (Alt+Z)",
-        "Toggle Comment (Ctrl+/)",
+        wrap,
+        comment,
         "Toggle Spellcheck",
-        "Spelling (F7)",
+        spelling,
         "Dictionary",
         "Function List",
         "Variables List",
     ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
 }
 
-pub fn settings_menu_items() -> &'static [&'static str] {
-    &["Configure...", "Themes...", "Help (F1)"]
-}
-
-pub fn menu_items(name: &str) -> &'static [&'static str] {
-    match name {
-        "File" => file_menu_items(),
-        "Edit" => edit_menu_items(),
-        "Tools" => tools_menu_items(),
-        "Settings" => settings_menu_items(),
-        _ => &[],
+pub fn settings_menu_items(idun: bool) -> Vec<String> {
+    if idun {
+        vec!["Configure...".to_string(), "Help (Ctrl+G)".to_string()]
+    } else {
+        vec![
+            "Configure...".to_string(),
+            "Themes...".to_string(),
+            "Help (F1)".to_string(),
+        ]
     }
 }
 
-pub fn menu_len(name: &str) -> usize {
-    menu_items(name).len()
+/// Text before a `" ("` chord suffix. `"Save As"` and `"Themes..."` stay whole.
+pub fn dispatch_label(label: &str) -> &str {
+    label
+        .split_once(" (")
+        .map(|(stem, _)| stem)
+        .unwrap_or(label)
+}
+
+pub fn menu_items(name: &str, idun: bool) -> Vec<String> {
+    match name {
+        "File" => file_menu_items(idun),
+        "Edit" => edit_menu_items()
+            .iter()
+            .map(|item| (*item).to_string())
+            .collect(),
+        "Tools" => tools_menu_items(idun),
+        "Settings" => settings_menu_items(idun),
+        _ => Vec::new(),
+    }
+}
+
+pub fn menu_len(name: &str, idun: bool) -> usize {
+    menu_items(name, idun).len()
 }
 
 pub fn menu_x(name: &str) -> u16 {
@@ -307,16 +353,17 @@ pub fn render_dropdown(
     area: Rect,
     theme: &crate::theme::Theme,
     selected: usize,
+    idun: bool,
 ) {
     use ratatui::widgets::{Block, Borders, List, ListItem};
 
-    let item_strs = menu_items(menu);
-    let dropdown_area = dropdown_rect(area, menu);
+    let item_strs = menu_items(menu, idun);
+    let dropdown_area = dropdown_rect(area, menu, idun);
 
     let items: Vec<ListItem> = item_strs
         .iter()
         .enumerate()
-        .map(|(i, &s)| {
+        .map(|(i, s)| {
             if i == selected {
                 ListItem::new(Span::styled(
                     format!("> {}", s),
@@ -330,9 +377,12 @@ pub fn render_dropdown(
         })
         .collect();
 
-    let block = Block::default()
+    let mut block = Block::default()
         .borders(Borders::ALL)
         .style(theme.editor_bg_style()); // or header-ish
+    if idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let list = List::new(items).block(block).style(
         Style::default()
@@ -349,8 +399,8 @@ pub fn render_dropdown(
 ///
 /// Height is the items plus the border, and it stops above the status row.
 /// Width fits the longest label (`> ` plus the text, inside the border).
-pub fn dropdown_rect(area: Rect, menu_name: &str) -> Rect {
-    let items = menu_items(menu_name);
+pub fn dropdown_rect(area: Rect, menu_name: &str, idun: bool) -> Rect {
+    let items = menu_items(menu_name, idun);
     let max_item_len = items.iter().map(|s| s.len()).max().unwrap_or(20);
     let width = (max_item_len as u16 + 4).max(26);
     let height = (items.len() as u16).saturating_add(2);
@@ -614,8 +664,53 @@ mod tests {
     }
 
     #[test]
+    fn idun_settings_menu_has_no_themes_entry() {
+        let items = menu_items("Settings", true);
+        assert!(items.iter().any(|item| item.starts_with("Help")));
+        assert!(!items.iter().any(|item| item.contains("Themes")));
+        assert!(menu_items("Settings", false)
+            .iter()
+            .any(|item| item.contains("Themes")));
+    }
+
+    #[test]
+    fn menu_stems_ignore_the_chord_suffix() {
+        assert_eq!(dispatch_label("Help (F1)"), "Help");
+        assert_eq!(dispatch_label("Help (Ctrl+G)"), "Help");
+        assert_eq!(dispatch_label("Save As"), "Save As");
+    }
+
+    #[test]
+    fn idun_file_and_tools_drop_chords_that_do_not_arrive() {
+        let file = menu_items("File", true);
+        assert!(file.iter().any(|item| item == "Save As"));
+        assert!(!file.iter().any(|item| item.contains("Ctrl+Alt")));
+        let normal = menu_items("File", false);
+        assert!(normal.iter().any(|item| item == "Save As (Ctrl+Alt+S)"));
+
+        let tools = menu_items("Tools", true);
+        for label in [
+            "Find & Replace (Ctrl+F)",
+            "Word Count",
+            "Format Document",
+            "Toggle Word Wrap",
+            "Toggle Comment (Ctrl+K)",
+            "Toggle Spellcheck",
+            "Spelling",
+            "Dictionary",
+            "Function List",
+            "Variables List",
+        ] {
+            assert!(tools.iter().any(|item| item == label), "missing {label}");
+        }
+        assert!(!tools.iter().any(|item| item.contains("Alt+")));
+        assert!(!tools.iter().any(|item| item.contains("F7")));
+        assert!(!tools.iter().any(|item| item.contains("Ctrl+/")));
+    }
+
+    #[test]
     fn tools_menu_labels_match_working_shortcuts() {
-        let items = tools_menu_items();
+        let items = tools_menu_items(false);
         assert_eq!(
             items,
             &[
@@ -639,12 +734,15 @@ mod tests {
 
     #[test]
     fn menu_len_matches_item_slices() {
-        assert_eq!(menu_len("File"), file_menu_items().len());
-        assert_eq!(menu_len("Edit"), edit_menu_items().len());
-        assert_eq!(menu_len("Tools"), tools_menu_items().len());
-        assert_eq!(menu_len("Settings"), settings_menu_items().len());
-        assert_eq!(menu_len("Edit"), 6);
-        assert_eq!(menu_len("Tools"), 10);
+        assert_eq!(menu_len("File", false), file_menu_items(false).len());
+        assert_eq!(menu_len("Edit", false), edit_menu_items().len());
+        assert_eq!(menu_len("Tools", false), tools_menu_items(false).len());
+        assert_eq!(
+            menu_len("Settings", false),
+            settings_menu_items(false).len()
+        );
+        assert_eq!(menu_len("Edit", false), 6);
+        assert_eq!(menu_len("Tools", false), 10);
         assert_eq!(MENU_ORDER, ["File", "Edit", "Tools", "Settings"]);
     }
 
@@ -661,7 +759,7 @@ mod tests {
                 "Select All (Ctrl+A)",
             ]
         );
-        assert_eq!(menu_len("Edit"), 6);
+        assert_eq!(menu_len("Edit", false), 6);
         assert_eq!(MENU_ORDER, ["File", "Edit", "Tools", "Settings"]);
     }
 
@@ -681,7 +779,7 @@ mod tests {
     #[test]
     fn test_dropdown_rect_file() {
         let area = Rect::new(0, 0, 100, 50);
-        let rect = dropdown_rect(area, "File");
+        let rect = dropdown_rect(area, "File", false);
         assert_eq!(rect.x, 0);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 26);
@@ -691,7 +789,7 @@ mod tests {
     #[test]
     fn test_dropdown_rect_edit() {
         let area = Rect::new(0, 0, 100, 50);
-        let rect = dropdown_rect(area, "Edit");
+        let rect = dropdown_rect(area, "Edit", false);
         assert_eq!(rect.x, 7);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 26);
@@ -701,7 +799,7 @@ mod tests {
     #[test]
     fn test_dropdown_rect_tools() {
         let area = Rect::new(0, 0, 100, 50);
-        let rect = dropdown_rect(area, "Tools");
+        let rect = dropdown_rect(area, "Tools", false);
         assert_eq!(rect.x, 14);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 28);
@@ -711,7 +809,7 @@ mod tests {
     #[test]
     fn test_dropdown_rect_settings() {
         let area = Rect::new(0, 0, 100, 50);
-        let rect = dropdown_rect(area, "Settings");
+        let rect = dropdown_rect(area, "Settings", false);
         assert_eq!(rect.x, 22);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 26);

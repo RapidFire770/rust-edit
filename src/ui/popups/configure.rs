@@ -79,10 +79,13 @@ pub fn tab_size_arrow_xs(popup: Rect) -> (u16, u16) {
 
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let popup = configure_rect(area, app.idun);
-    let block = Block::default()
+    let mut block = Block::default()
         .title("Configure")
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let accent = Style::default()
         .fg(Color::from(&theme.accent))

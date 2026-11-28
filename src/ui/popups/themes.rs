@@ -696,10 +696,13 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
 
 fn render_list(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let popup = list_rect(area);
-    let block = Block::default()
+    let mut block = Block::default()
         .title("Themes")
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let accent = Style::default()
         .fg(Color::from(&theme.accent))
@@ -1190,10 +1193,13 @@ fn render_edit(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let popup = edit_rect(area);
     let roles = roles_area(popup);
     let preview = preview_area(popup);
-    let block = Block::default()
+    let mut block = Block::default()
         .title(format!("Edit Theme: {}", edit.name))
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let accent = Style::default()
         .fg(Color::from(&theme.accent))

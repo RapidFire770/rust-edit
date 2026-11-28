@@ -50,10 +50,14 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         lines.push(Line::from(""));
     }
 
+    let mut block = Block::default().borders(Borders::NONE);
+    if app.idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
     f.render_widget(
         Paragraph::new(lines)
             .style(theme.editor_bg_style())
-            .block(Block::default().borders(Borders::NONE)),
+            .block(block),
         content_area,
     );
 

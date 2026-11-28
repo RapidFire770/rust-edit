@@ -46,6 +46,18 @@ pub enum Chord {
     Redraw,
 }
 
+/// Box drawing for Idun: `+` corners, `-` horizontal, `|` vertical.
+pub const ASCII_BORDER: ratatui::symbols::border::Set = ratatui::symbols::border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};
+
 pub fn chord(code: KeyCode, modifiers: KeyModifiers) -> Option<Chord> {
     let ctrl = modifiers == KeyModifiers::CONTROL;
     match (code, ctrl) {
@@ -153,7 +165,7 @@ impl Input {
 
 #[cfg(test)]
 mod tests {
-    use super::{active, chord, Input, Setting};
+    use super::{active, chord, Input, Setting, ASCII_BORDER};
     use crossterm::event::{KeyCode, KeyModifiers};
 
     fn codes(bytes: &[u8]) -> Vec<(KeyCode, KeyModifiers)> {
@@ -165,6 +177,19 @@ mod tests {
         out.into_iter()
             .map(|key| (key.code, key.modifiers))
             .collect()
+    }
+
+    #[test]
+    fn ascii_border_uses_plus_dash_and_pipe() {
+        let border = ASCII_BORDER;
+        assert_eq!(border.top_left, "+");
+        assert_eq!(border.top_right, "+");
+        assert_eq!(border.bottom_left, "+");
+        assert_eq!(border.bottom_right, "+");
+        assert_eq!(border.vertical_left, "|");
+        assert_eq!(border.vertical_right, "|");
+        assert_eq!(border.horizontal_top, "-");
+        assert_eq!(border.horizontal_bottom, "-");
     }
 
     #[test]
@@ -261,7 +286,10 @@ mod tests {
         assert_eq!(chord(KeyCode::Char('s'), KeyModifiers::CONTROL), None);
         assert_eq!(chord(KeyCode::Char('p'), KeyModifiers::NONE), None);
         assert_eq!(
-            chord(KeyCode::Char('p'), KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+            chord(
+                KeyCode::Char('p'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT
+            ),
             None
         );
     }

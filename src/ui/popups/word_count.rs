@@ -35,10 +35,13 @@ fn info_popup_rect(area: Rect, text: &str, idun: bool) -> Rect {
 }
 
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, title: &str, text: &str, idun: bool) {
-    let block = Block::default()
+    let mut block = Block::default()
         .title(title)
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
+    if idun {
+        block = block.border_set(crate::idun::ASCII_BORDER);
+    }
 
     let lines: Vec<Line> = text.lines().map(|l| Line::from(l.to_string())).collect();
 
