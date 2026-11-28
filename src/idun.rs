@@ -34,6 +34,37 @@ pub fn active(setting: Setting, term: Option<&str>, force_on: bool, force_off: b
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chord {
+    Menu,
+    Help,
+    Comment,
+    LatchSelect,
+    Dedent,
+    LineStart,
+    LineEnd,
+    PageUp,
+    PageDown,
+    Redraw,
+}
+
+pub fn chord(code: KeyCode, modifiers: KeyModifiers) -> Option<Chord> {
+    let ctrl = modifiers == KeyModifiers::CONTROL;
+    match (code, ctrl) {
+        (KeyCode::Char('p'), true) => Some(Chord::Menu),
+        (KeyCode::Char('g'), true) => Some(Chord::Help),
+        (KeyCode::Char('k'), true) => Some(Chord::Comment),
+        (KeyCode::Char('b'), true) => Some(Chord::LatchSelect),
+        (KeyCode::Char('j'), true) => Some(Chord::Dedent),
+        (KeyCode::Char('u'), true) => Some(Chord::LineStart),
+        (KeyCode::Char('e'), true) => Some(Chord::LineEnd),
+        (KeyCode::Char('t'), true) => Some(Chord::PageUp),
+        (KeyCode::Char('d'), true) => Some(Chord::PageDown),
+        (KeyCode::Char('l'), true) => Some(Chord::Redraw),
+        _ => None,
+    }
+}
+
 pub struct Input {
     pub held: Vec<u8>,
 }
@@ -124,7 +155,7 @@ impl Input {
 
 #[cfg(test)]
 mod tests {
-    use super::{active, Input, Setting};
+    use super::{active, chord, Input, Setting};
     use crossterm::event::{KeyCode, KeyModifiers};
 
     fn codes(bytes: &[u8]) -> Vec<(KeyCode, KeyModifiers)> {
@@ -211,5 +242,29 @@ mod tests {
     #[test]
     fn a_broken_csi_is_dropped() {
         assert!(codes(b"\x1b[x").is_empty());
+    }
+
+    #[test]
+    fn idun_chords_leave_the_existing_ctrl_keys_alone() {
+        use super::Chord;
+        assert_eq!(
+            chord(KeyCode::Char('p'), KeyModifiers::CONTROL),
+            Some(Chord::Menu)
+        );
+        assert_eq!(
+            chord(KeyCode::Char('k'), KeyModifiers::CONTROL),
+            Some(Chord::Comment)
+        );
+        assert_eq!(
+            chord(KeyCode::Char('l'), KeyModifiers::CONTROL),
+            Some(Chord::Redraw)
+        );
+        assert_eq!(chord(KeyCode::Char('q'), KeyModifiers::CONTROL), None);
+        assert_eq!(chord(KeyCode::Char('s'), KeyModifiers::CONTROL), None);
+        assert_eq!(chord(KeyCode::Char('p'), KeyModifiers::NONE), None);
+        assert_eq!(
+            chord(KeyCode::Char('p'), KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+            None
+        );
     }
 }
