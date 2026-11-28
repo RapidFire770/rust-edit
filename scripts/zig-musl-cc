@@ -1,0 +1,21 @@
+#!/bin/bash
+# cc-rs looks for a musl gcc and also passes --target=<rust-triple>.
+# Zig's target name is aarch64-linux-musl, so that rust triple is dropped.
+args=()
+skip=0
+for arg in "$@"; do
+    if [[ $skip -eq 1 ]]; then
+        skip=0
+        continue
+    fi
+    case "$arg" in
+        --target=* | -target)
+            if [[ $arg == -target ]]; then
+                skip=1
+            fi
+            continue
+            ;;
+        *) args+=("$arg") ;;
+    esac
+done
+exec zig cc -target aarch64-linux-musl "${args[@]}"

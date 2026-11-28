@@ -1,0 +1,9 @@
+# Syntect builds Oniguruma from C. Zig is that compiler. The final link uses
+# rustc's own lld, because the host gcc does not accept the aarch64 musl flags.
+# Native builds ignore this.
+[target.aarch64-unknown-linux-musl]
+linker = "scripts/musl-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]
+
+[env]
+CC_aarch64-unknown-linux-musl = { value = "scripts/zig-musl-cc", relative = true }

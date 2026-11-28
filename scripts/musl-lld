@@ -1,0 +1,6 @@
+#!/bin/bash
+# rustc's musl link wants ld.lld. The host gcc ld does not know the aarch64
+# flags, and `lld` is not on PATH. This is the copy shipped with rustc.
+sysroot=$(rustc --print sysroot)
+host=$(rustc -vV | awk '/^host:/ { print $2 }')
+exec "$sysroot/lib/rustlib/$host/bin/rust-lld" "$@"

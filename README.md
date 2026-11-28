@@ -296,7 +296,7 @@ rust-edit is aimed at common Linux terminals, including kitty, WezTerm, Alacritt
 
 ### Commodore 64 through an Idun cartridge
 
-On the cartridge's terminal (`TERM=vt100`), rust-edit switches to a 24-row layout by itself. The binary has to be built for the Pi:
+On the cartridge's terminal (`TERM=vt100`), rust-edit switches to a 24-row layout by itself. The binary has to be built for the Pi. Syntax highlighting pulls in a C library, and that build uses Zig instead of `aarch64-linux-musl-gcc`. Zig has to be on `PATH`.
 
 ```bash
 cargo build --release --target aarch64-unknown-linux-musl
