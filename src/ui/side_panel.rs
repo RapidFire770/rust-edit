@@ -480,21 +480,25 @@ pub fn settle(nav: &mut PanelNav, len: usize, viewport: usize) {
 
 /// Name on the left, line number on the right, ellipsis when the name does not fit.
 pub fn row_line(label: &str, line_no: usize, width: usize) -> String {
+    row_line_clip(label, line_no, width, '…')
+}
+
+fn row_line_clip(label: &str, line_no: usize, width: usize, clip: char) -> String {
     if width == 0 {
         return String::new();
     }
     let num = line_no.to_string();
     if num.len() + 1 < width {
         let name_w = width - num.len() - 1;
-        let name = ellipsize(label, name_w);
+        let name = clip_text(label, name_w, clip);
         let gap = width - name.chars().count() - num.len();
         format!("{name}{}{num}", " ".repeat(gap))
     } else {
-        ellipsize(label, width)
+        clip_text(label, width, clip)
     }
 }
 
-pub(crate) fn ellipsize(text: &str, width: usize) -> String {
+pub(crate) fn clip_text(text: &str, width: usize, clip: char) -> String {
     let count = text.chars().count();
     if count <= width {
         return text.to_string();
@@ -504,7 +508,7 @@ pub(crate) fn ellipsize(text: &str, width: usize) -> String {
     }
     let keep = width.saturating_sub(1);
     let mut out: String = text.chars().take(keep).collect();
-    out.push('…');
+    out.push(clip);
     out
 }
 
@@ -555,9 +559,15 @@ pub fn render(f: &mut Frame, area: Rect, view: PanelView<'_>, theme: &Theme) {
 
     let width = geom.list.width as usize;
     let viewport = geom.list.height as usize;
-    let selected_style = Style::default()
-        .fg(Color::from(&theme.editor_fg))
-        .bg(Color::from(&theme.selection_bg));
+    let idun = theme.name == "idun";
+    let clip = if idun { '>' } else { '…' };
+    let selected_style = if idun {
+        Style::default().fg(Color::White)
+    } else {
+        Style::default()
+            .fg(Color::from(&theme.editor_fg))
+            .bg(Color::from(&theme.selection_bg))
+    };
     let plain = Style::default()
         .fg(Color::from(&theme.editor_fg))
         .bg(Color::from(&theme.editor_bg));
@@ -568,7 +578,10 @@ pub fn render(f: &mut Frame, area: Rect, view: PanelView<'_>, theme: &Theme) {
     let mut lines: Vec<Line> = Vec::new();
     if rows.is_empty() {
         if viewport > 0 {
-            lines.push(Line::from(Span::styled(ellipsize(message, width), dim)));
+            lines.push(Line::from(Span::styled(
+                clip_text(message, width, clip),
+                dim,
+            )));
         }
     } else {
         let start = clamp_scroll(nav.scroll, rows.len(), viewport.max(1));
@@ -578,10 +591,12 @@ pub fn render(f: &mut Frame, area: Rect, view: PanelView<'_>, theme: &Theme) {
             } else {
                 plain
             };
-            lines.push(Line::from(Span::styled(
-                row_line(&row.label, row.line_no, width),
-                style,
-            )));
+            let text = if idun {
+                row_line_clip(&row.label, row.line_no, width, '>')
+            } else {
+                row_line(&row.label, row.line_no, width)
+            };
+            lines.push(Line::from(Span::styled(text, style)));
         }
     }
     if geom.list.width > 0 && geom.list.height > 0 {
@@ -597,7 +612,8 @@ pub fn render(f: &mut Frame, area: Rect, view: PanelView<'_>, theme: &Theme) {
         crate::ui::scrollbar::render(f, geom.scrollbar, bar, theme);
     }
 
-    let sep_lines: Vec<Line> = (0..area.height).map(|_| Line::from("│")).collect();
+    let sep = if idun { "|" } else { "│" };
+    let sep_lines: Vec<Line> = (0..area.height).map(|_| Line::from(sep)).collect();
     let sep_style = Style::default()
         .fg(Color::from(&theme.line_number_fg))
         .bg(Color::from(&theme.editor_bg));

@@ -362,7 +362,7 @@ pub fn editor_hit(area: Rect, x: u16, y: u16, idun: bool) -> EditorHit {
     EditorHit::Inside
 }
 
-fn ellipsize(word: &str, width: usize) -> String {
+fn ellipsize(word: &str, width: usize, clip: char) -> String {
     if word.chars().count() <= width {
         return word.to_string();
     }
@@ -370,7 +370,7 @@ fn ellipsize(word: &str, width: usize) -> String {
         return String::new();
     }
     let mut out: String = word.chars().take(width - 1).collect();
-    out.push('…');
+    out.push(clip);
     out
 }
 
@@ -442,7 +442,8 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
             let active = hovered || chosen;
             let style = if active { accent } else { dim };
             let prefix = if active { "> " } else { "  " };
-            let shown = ellipsize(word, word_cols);
+            let clip = if app.idun { '>' } else { '…' };
+            let shown = ellipsize(word, word_cols, clip);
             let gap = word_cols.saturating_sub(shown.chars().count());
             lines.push(Line::from(vec![
                 Span::styled(prefix, style),

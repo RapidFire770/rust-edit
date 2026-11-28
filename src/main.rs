@@ -919,8 +919,8 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                         if app.panel_focus.is_some()
                             && app.active_menu.is_none()
                             && !panel_key_reaches_global(&key, app)
+                            && handle_panel_key(&key, app)
                         {
-                            handle_panel_key(&key, app);
                             continue;
                         }
 
@@ -3652,20 +3652,30 @@ fn handle_panel_focus_chord(key: &crossterm::event::KeyEvent, app: &mut App) -> 
     true
 }
 
-/// Keys while a symbol list is focused. Other typing is swallowed.
-fn handle_panel_key(key: &crossterm::event::KeyEvent, app: &mut App) {
+/// Keys while a symbol list is focused.
+/// `true` when the list consumed the key. On Idun, a typed character that is
+/// not a list command closes the list and returns `false` so the editor arm
+/// inserts it.
+fn handle_panel_key(key: &crossterm::event::KeyEvent, app: &mut App) -> bool {
     use crate::ui::side_panel::Side;
     let Some(side) = app.panel_focus else {
-        return;
+        return false;
     };
     match key.code {
-        KeyCode::Up | KeyCode::Char('k') => app.nudge_focused_list(-1),
-        KeyCode::Down | KeyCode::Char('j') => app.nudge_focused_list(1),
+        KeyCode::Up | KeyCode::Char('k') => {
+            app.nudge_focused_list(-1);
+            true
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            app.nudge_focused_list(1);
+            true
+        }
         KeyCode::Enter => {
             app.activate_focused_list();
             if app.idun && app.panel_focus.is_none() {
                 app.close_side(side);
             }
+            true
         }
         KeyCode::Esc => {
             if app.idun {
@@ -3674,18 +3684,43 @@ fn handle_panel_key(key: &crossterm::event::KeyEvent, app: &mut App) {
             } else {
                 app.panel_focus = None;
             }
+            true
         }
-        KeyCode::Char('x') => app.close_side(side),
-        KeyCode::Char('[') => app.resize_focused_panel(-1),
-        KeyCode::Char(']') => app.resize_focused_panel(1),
-        KeyCode::Left => app.move_panel(side, Side::Left),
-        KeyCode::Right => app.move_panel(side, Side::Right),
+        KeyCode::Char('x') => {
+            app.close_side(side);
+            true
+        }
+        KeyCode::Char('[') => {
+            app.resize_focused_panel(-1);
+            true
+        }
+        KeyCode::Char(']') => {
+            app.resize_focused_panel(1);
+            true
+        }
+        KeyCode::Left => {
+            app.move_panel(side, Side::Left);
+            true
+        }
+        KeyCode::Right => {
+            app.move_panel(side, Side::Right);
+            true
+        }
         KeyCode::Char('r')
             if app.kind_on(side) == Some(crate::ui::side_panel::PanelKind::Project) =>
         {
             app.reload_project_tree();
+            true
         }
-        _ => {}
+        KeyCode::Char(_)
+            if app.idun
+                && !key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT) =>
+        {
+            app.close_side(side);
+            false
+        }
+        _ => true,
     }
 }
 
@@ -5125,6 +5160,34 @@ mod popup_mouse_focus_tests {
         assert_eq!(app.active_buffer().cursor, 3);
         assert!(app.left_panel.is_none());
         assert!(app.panel_focus.is_none());
+    }
+
+    #[test]
+    fn idun_typed_character_closes_the_list_and_inserts() {
+        use crate::ui::side_panel::PanelKind;
+        let mut app = App::new(&[], true);
+        app.symbol_override = Some(sample_symbols());
+        app.toggle_symbol_list(PanelKind::Functions);
+        let down = crossterm::event::KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+        assert!(handle_panel_key(&down, &mut app));
+        assert!(app.left_panel.is_some());
+        assert_eq!(app.active_buffer().text(), "");
+
+        let typed = crossterm::event::KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+        let consumed = app.panel_focus.is_some()
+            && app.active_menu.is_none()
+            && !panel_key_reaches_global(&typed, &app)
+            && handle_panel_key(&typed, &mut app);
+        assert!(!consumed);
+        assert!(app.left_panel.is_none());
+        assert!(app.panel_focus.is_none());
+        if let KeyCode::Char(ch) = typed.code {
+            if app.idun {
+                app.select_latched = false;
+            }
+            app.active_buffer_mut().insert_char(ch);
+        }
+        assert_eq!(app.active_buffer().text(), "a");
     }
 
     #[test]

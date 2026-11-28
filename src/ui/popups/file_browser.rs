@@ -170,12 +170,24 @@ pub fn recent_parent_display(path: &Path) -> String {
 /// values). Truncates the parent from the left; drops the suffix if the
 /// name already fills the row.
 pub fn format_recent_label(file_name: &str, parent: &str, budget: usize) -> String {
+    format_recent_label_ending(file_name, parent, budget, '…')
+}
+
+pub fn format_recent_label_ending(
+    file_name: &str,
+    parent: &str,
+    budget: usize,
+    clip: char,
+) -> String {
     if budget == 0 {
         return String::new();
     }
     let name_len = file_name.chars().count();
     if name_len >= budget {
-        return file_name.chars().take(budget).collect();
+        if clip == '…' {
+            return file_name.chars().take(budget).collect();
+        }
+        return crate::ui::side_panel::clip_text(file_name, budget, clip);
     }
     if parent.is_empty() {
         return file_name.to_string();
@@ -188,11 +200,11 @@ pub fn format_recent_label(file_name: &str, parent: &str, budget: usize) -> Stri
     let path_budget = budget - name_len - sep_len;
     format!(
         "{file_name}{SEP}{}",
-        truncate_path_left(parent, path_budget)
+        truncate_path_left(parent, path_budget, clip)
     )
 }
 
-fn truncate_path_left(path: &str, budget: usize) -> String {
+fn truncate_path_left(path: &str, budget: usize, clip: char) -> String {
     let n = path.chars().count();
     if n <= budget {
         return path.to_string();
@@ -200,9 +212,9 @@ fn truncate_path_left(path: &str, budget: usize) -> String {
     if budget <= 1 {
         return path.chars().skip(n.saturating_sub(budget)).collect();
     }
-    let keep = budget - 1; // room for …
+    let keep = budget - 1; // room for the clip mark
     let suffix: String = path.chars().skip(n - keep).collect();
-    format!("…{suffix}")
+    format!("{clip}{suffix}")
 }
 
 /// True when `name` is a single path component we can join onto a save dir.
@@ -364,9 +376,13 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
         .fg(Color::from(&theme.accent))
         .add_modifier(Modifier::BOLD);
     let file_style = Style::default().fg(Color::from(&theme.editor_fg));
-    let selection_bg = Style::default()
-        .fg(Color::from(&theme.editor_bg))
-        .bg(Color::from(&theme.accent));
+    let selection_bg = if app.idun {
+        Style::default().fg(Color::White)
+    } else {
+        Style::default()
+            .fg(Color::from(&theme.editor_bg))
+            .bg(Color::from(&theme.accent))
+    };
 
     let mut lines: Vec<Line> = Vec::new();
 
@@ -428,18 +444,23 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
         for i in show_from..show_to {
             let entry = &app.browser_entries[i];
             let marker = if entry.is_dir { "/" } else { " " };
+            let clip = if app.idun { '>' } else { '…' };
             let name = if app.browser_mode == BrowserMode::Recent {
-                format_recent_label(
+                format_recent_label_ending(
                     &entry.name,
                     &recent_parent_display(&entry.path),
                     name_budget,
+                    clip,
                 )
             } else {
-                let mut name = format!("{}{}", entry.name, if entry.is_dir { "/" } else { "" });
-                if name.chars().count() > name_budget {
-                    name = name.chars().take(name_budget).collect();
+                let name = format!("{}{}", entry.name, if entry.is_dir { "/" } else { "" });
+                if app.idun {
+                    crate::ui::side_panel::clip_text(&name, name_budget, '>')
+                } else if name.chars().count() > name_budget {
+                    name.chars().take(name_budget).collect()
+                } else {
+                    name
                 }
-                name
             };
             let base = if entry.is_dir { dir_style } else { file_style };
             // Hover steals the highlight: when the mouse is over a row, that

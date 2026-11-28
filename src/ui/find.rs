@@ -95,20 +95,36 @@ fn idun_field_cols(width: usize) -> usize {
     (room / 2).max(1)
 }
 
+fn find_chrome(theme: &crate::theme::Theme, idun: bool) -> Style {
+    if idun {
+        Style::default().fg(Color::from(&theme.status_fg))
+    } else {
+        Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White)
+    }
+}
+
 fn bar_spans(
     state: &FindState,
     theme: &crate::theme::Theme,
     idun: bool,
     width: usize,
 ) -> Vec<Span<'static>> {
-    let bg = Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White);
-    let dim = Style::default()
-        .bg(Color::Rgb(50, 50, 70))
-        .fg(Color::Rgb(160, 160, 180));
-    let accent = Style::default()
-        .bg(Color::Rgb(50, 50, 70))
-        .fg(Color::Rgb(255, 180, 80))
-        .add_modifier(Modifier::BOLD);
+    let (bg, dim, accent) = if idun {
+        let text = Style::default().fg(Color::from(&theme.editor_fg));
+        let label = Style::default().fg(Color::from(&theme.status_fg));
+        (text, label, text)
+    } else {
+        (
+            Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White),
+            Style::default()
+                .bg(Color::Rgb(50, 50, 70))
+                .fg(Color::Rgb(160, 160, 180)),
+            Style::default()
+                .bg(Color::Rgb(50, 50, 70))
+                .fg(Color::Rgb(255, 180, 80))
+                .add_modifier(Modifier::BOLD),
+        )
+    };
     let caret_style = crate::ui::text_field::caret_cell_style(theme);
 
     // Budget the query/replace fields to a fraction of the bar width so a long
@@ -205,14 +221,13 @@ pub fn render_bar(
     theme: &crate::theme::Theme,
     idun: bool,
 ) {
-    let bg = Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White);
     let bar = Paragraph::new(Line::from(bar_spans(
         state,
         theme,
         idun,
         area.width as usize,
     )))
-    .style(bg);
+    .style(find_chrome(theme, idun));
     f.render_widget(bar, area);
 }
 
@@ -275,5 +290,24 @@ mod tests {
         let spans = find_field_spans("fn", false, 8, plain(), block());
         assert_eq!(shown(&spans), "fn ");
         assert!(spans.iter().all(|s| s.style.bg.is_none()));
+    }
+
+    #[test]
+    fn idun_find_bar_has_no_rgb() {
+        let theme = crate::theme::Theme::idun();
+        let chrome = find_chrome(&theme, true);
+        assert!(chrome.bg.is_none());
+        assert!(!matches!(chrome.fg, Some(Color::Rgb(_, _, _))));
+        for span in bar_spans(&FindState::new(), &theme, true, 80) {
+            assert!(span.style.bg.is_none(), "{span:?}");
+            assert!(
+                !matches!(span.style.fg, Some(Color::Rgb(_, _, _))),
+                "{span:?}"
+            );
+            assert!(!span.style.add_modifier.contains(Modifier::BOLD));
+            assert!(!span.style.add_modifier.contains(Modifier::ITALIC));
+            assert!(!span.style.add_modifier.contains(Modifier::UNDERLINED));
+            assert!(!span.style.add_modifier.contains(Modifier::REVERSED));
+        }
     }
 }

@@ -207,33 +207,21 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
 fn idun_help_rows() -> &'static [Row<'static>] {
     &[
         ("Arrows", "Move the caret"),
-        ("←", "Esc"),
-        ("DEL", "Backspace"),
-        ("HOME", "Delete forward"),
-        ("STOP", "Copy"),
-        ("Ctrl+I", "Tab"),
-        ("Ctrl+B", "Toggle the selection"),
-        ("Ctrl+K", "Toggle comment"),
-        ("Ctrl+P", "Open the menu"),
-        ("Ctrl+G", "Help"),
-        ("Ctrl+L", "Redraw the screen"),
-        ("Ctrl+Q", "Quit"),
-        ("Ctrl+S", "Save"),
-        ("Ctrl+F", "Find"),
-        ("Ctrl+Z", "Undo"),
-        ("Ctrl+Y", "Redo"),
+        ("Left-arrow", "Esc"),
+        ("DEL / HOME", "Backspace / Delete forward"),
+        ("STOP / Ctrl+I", "Copy / Tab"),
+        ("Ctrl+B / Ctrl+K", "Selection / comment"),
+        ("Ctrl+P / Ctrl+G / Ctrl+L", "Menu, help, redraw"),
+        ("Ctrl+Q / Ctrl+S / Ctrl+F", "Quit, save, find"),
+        ("Ctrl+Z / Ctrl+Y", "Undo and redo"),
         ("Ctrl+X/C/V", "Cut, copy, paste"),
-        ("Ctrl+U/E", "Line start and end"),
-        ("Ctrl+T/D", "Page up and page down"),
-        ("Ctrl+J", "Dedent"),
-        ("Ctrl+N/O/W", "New, open, and close tab"),
-        ("Save As", "On the File menu"),
-        ("Word wrap", "On the Tools menu"),
-        ("Format", "On the Tools menu"),
-        ("Spelling", "On the Tools menu"),
+        ("Ctrl+U/E / Ctrl+T/D", "Line ends / page"),
+        ("Ctrl+J / Ctrl+N/O/W", "Dedent / new, open, close"),
+        ("Save As / Word wrap", "File menu / Tools menu"),
+        ("Format / Spelling", "On the Tools menu"),
         ("Dictionary", "On the Tools menu"),
         ("Function List and Variables List", "On the Tools menu"),
-        ("F1–F8 and Alt", "do not arrive"),
+        ("F1-F8 and Alt", "do not arrive"),
     ]
 }
 
@@ -729,7 +717,7 @@ mod tests {
         let mut at = 0;
         for key in [
             "Arrows",
-            "←",
+            "Left-arrow",
             "DEL",
             "HOME",
             "STOP",
@@ -756,7 +744,7 @@ mod tests {
             "Dictionary",
             "Function List",
             "Variables List",
-            "F1–F8",
+            "F1-F8",
             "Alt",
         ] {
             let found = text[at..]
@@ -765,6 +753,21 @@ mod tests {
             at += found + key.len();
         }
         assert!(text.contains("do not arrive"), "{text}");
+        assert!(!text.contains('←'), "{text}");
+        assert!(!text.contains('–'), "{text}");
+        let popup = help_rect(Rect::new(0, 0, 80, 24), true);
+        assert!(
+            !help_overflow_bar(HelpTab::Shortcuts, popup, 0, true).overflowing(),
+            "{} rows, body {}",
+            idun_help_rows().len(),
+            help_body_area(popup, true).height
+        );
+        for (key, desc) in idun_help_rows() {
+            assert!(key.is_ascii() && desc.is_ascii(), "{key} / {desc}");
+            let pad = 28usize.saturating_sub(key.chars().count());
+            let width = 2 + key.chars().count() + pad + 2 + desc.chars().count();
+            assert!(width <= 78, "{key} / {desc} is {width} columns");
+        }
     }
 
     fn shortcuts_text() -> String {

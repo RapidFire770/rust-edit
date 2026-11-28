@@ -12,6 +12,19 @@ use ratatui::Frame;
 use crate::app::App;
 
 pub fn render(f: &mut Frame, area: Rect, app: &App) {
+    let header = Paragraph::new(Line::from(header_spans(app, area.width)))
+        .style(app.current_theme().header_style());
+    f.render_widget(header, area);
+}
+
+pub(crate) fn header_line_text(app: &App, width: u16) -> String {
+    header_spans(app, width)
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+}
+
+fn header_spans(app: &App, width: u16) -> Vec<Span<'static>> {
     let theme = app.current_theme();
     let active_menu = app.active_menu.as_deref();
 
@@ -26,10 +39,11 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         .bg(Color::from(&theme.header_bg))
         .fg(Color::from(&theme.header_fg));
 
-    let mut header_spans: Vec<Span> = Vec::new();
+    let menu_sep = if app.idun { "|" } else { "│" };
+    let mut header_spans: Vec<Span<'static>> = Vec::new();
     for (i, button) in MENU_BUTTONS.iter().enumerate() {
         if i > 0 {
-            header_spans.push(Span::styled("│", sep_style));
+            header_spans.push(Span::styled(menu_sep, sep_style));
         }
         let style = if active_menu == Some(button.name) {
             menu_highlight
@@ -51,7 +65,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
     let dim_arrow_style = menu_base_style.add_modifier(Modifier::DIM);
 
     let names = app.tab_names();
-    let layout = layout_tab_strip(&names, area.width as usize, app.tab_scroll);
+    let layout = layout_tab_strip(&names, width as usize, app.tab_scroll);
     // Columns already consumed by the menu block + gap (`MENU_BLOCK_COLS`).
     let mut col = MENU_BLOCK_COLS;
 
@@ -72,14 +86,14 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         pad_header_spans(&mut header_spans, &mut col, geom.x, menu_base_style);
         let name = names.get(geom.index).map(String::as_str).unwrap_or("");
         if geom.index == app.active {
-            let (label, sep) = split_tab_label(name, geom, false);
+            let (label, sep) = split_tab_label(name, geom, app.idun);
             header_spans.push(Span::styled(label, active_tab_style));
             if !sep.is_empty() {
                 header_spans.push(Span::styled(sep, inactive_tab_style));
             }
         } else {
             header_spans.push(Span::styled(
-                tab_label(name, geom, false),
+                tab_label(name, geom, app.idun),
                 inactive_tab_style,
             ));
         }
@@ -101,11 +115,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
 
     pad_header_spans(&mut header_spans, &mut col, layout.plus_x, menu_base_style);
     header_spans.push(Span::styled("[+]", menu_base_style));
-
-    // Base style fills trailing cells to the right edge regardless of content
-    // (the old byte-length padding under-counted on non-ASCII chars).
-    let header = Paragraph::new(Line::from(header_spans)).style(theme.header_style());
-    f.render_widget(header, area);
+    header_spans
 }
 
 /// Pad with spaces so widgets sit on their layout columns (hit-test alignment).
@@ -661,6 +671,27 @@ mod tests {
 
     fn untitled_names(n: usize) -> Vec<String> {
         vec!["untitled".to_string(); n]
+    }
+
+    #[test]
+    fn idun_dirty_header_uses_a_star() {
+        let mut app = crate::app::App::new(&[], true);
+        app.active_buffer_mut().insert("x");
+        let text = header_line_text(&app, 80);
+        assert!(text.contains('*'), "{text}");
+        assert!(!text.contains('•'), "{text}");
+        assert!(text.contains('|'), "{text}");
+        assert!(!text.contains('│'), "{text}");
+    }
+
+    #[test]
+    fn header_keeps_unicode_chrome_when_idun_is_off() {
+        let mut app = crate::app::App::new(&[], false);
+        app.active_buffer_mut().insert("x");
+        let text = header_line_text(&app, 80);
+        assert!(text.contains('•'), "{text}");
+        assert!(text.contains('│'), "{text}");
+        assert!(!text.contains('*'), "{text}");
     }
 
     #[test]

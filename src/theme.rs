@@ -444,10 +444,14 @@ impl Theme {
 
     /// Style for the cursor (block/reverse style). Uses cursor_fg as the highlight color.
     pub fn cursor_style(&self) -> Style {
-        Style::default()
-            .bg(Color::from(&self.cursor_fg))
-            .fg(Color::from(&self.editor_bg))
-            .add_modifier(Modifier::REVERSED)
+        if self.name == "idun" {
+            Style::default().fg(Color::White)
+        } else {
+            Style::default()
+                .bg(Color::from(&self.cursor_fg))
+                .fg(Color::from(&self.editor_bg))
+                .add_modifier(Modifier::REVERSED)
+        }
     }
 }
 
@@ -559,6 +563,10 @@ mod tests {
         assert_eq!(Color::from(&theme.spell_error), Color::LightRed);
         assert_eq!(theme.selection_style().fg, Some(Color::White));
         assert_eq!(theme.selection_style().bg, None);
+        let caret = theme.cursor_style();
+        assert_eq!(caret.fg, Some(Color::White));
+        assert_eq!(caret.bg, None);
+        assert!(caret.add_modifier.is_empty());
     }
 
     #[test]

@@ -8,6 +8,12 @@ use ratatui::Frame;
 use crate::app::App;
 
 pub fn render(f: &mut Frame, area: Rect, app: &App) {
+    let text = status_line(app, area.width as usize);
+    let status = Paragraph::new(text).style(app.current_theme().status_style());
+    f.render_widget(status, area);
+}
+
+pub(crate) fn status_line(app: &App, width: usize) -> String {
     let buf = app.active_buffer();
     let (row, col) = buf.cursor_position();
     let path = buf
@@ -15,7 +21,15 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         .as_ref()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "[No Name]".into());
-    let modified = if buf.is_modified { "•" } else { "" };
+    let modified = if buf.is_modified {
+        if app.idun {
+            "*"
+        } else {
+            "•"
+        }
+    } else {
+        ""
+    };
     let lang = buf.language.label();
 
     // Everything after the path is fixed-width content that must stay visible.
@@ -29,20 +43,24 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
     } else {
         None
     };
-    let mut fixed_rest = status_fixed_rest(lang, row + 1, col + 1, buf.line_count(), hint_override);
+    let mut fixed_rest = status_fixed_rest(
+        lang,
+        row + 1,
+        col + 1,
+        buf.line_count(),
+        hint_override,
+        app.idun,
+    );
     let modified_len = modified.chars().count();
-    let area_w = area.width as usize;
-    if 1 + modified_len + fixed_rest.chars().count() > area_w {
-        let max_rest = area_w.saturating_sub(1 + modified_len);
+    if 1 + modified_len + fixed_rest.chars().count() > width {
+        let max_rest = width.saturating_sub(1 + modified_len);
         fixed_rest = fixed_rest.chars().take(max_rest).collect();
     }
     let fixed_width = 1 + modified_len + fixed_rest.chars().count();
-    let available = area_w.saturating_sub(fixed_width);
+    let available = width.saturating_sub(fixed_width);
     let path_display = truncate_left(&path, available);
 
-    let text = format!(" {}{}{}", path_display, modified, fixed_rest);
-    let status = Paragraph::new(text).style(app.current_theme().status_style());
-    f.render_widget(status, area);
+    format!(" {}{}{}", path_display, modified, fixed_rest)
 }
 
 /// Fixed-width suffix of the status bar (language, cursor, line count, hint).
@@ -53,8 +71,13 @@ pub(crate) fn status_fixed_rest(
     col_1based: usize,
     lines: usize,
     format_status: Option<&str>,
+    idun: bool,
 ) -> String {
-    let hint = format_status.unwrap_or("Ctrl+Q quit  |  F1 help");
+    let hint = format_status.unwrap_or(if idun {
+        "Ctrl+Q quit  Ctrl+G help"
+    } else {
+        "Ctrl+Q quit  |  F1 help"
+    });
     format!(
         "  |  {}  |  Ln {}, Col {}  |  {} lines  |  {} ",
         lang, row_1based, col_1based, lines, hint
@@ -79,7 +102,7 @@ fn truncate_left(s: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{status_fixed_rest, truncate_left};
+    use super::{status_fixed_rest, status_line, truncate_left};
 
     #[test]
     fn short_string_unchanged() {
@@ -121,17 +144,36 @@ mod tests {
 
     #[test]
     fn status_read_only_hint_when_no_format_notice() {
-        let rest = status_fixed_rest("Plain", 1, 1, 1, Some("Read-only"));
+        let rest = status_fixed_rest("Plain", 1, 1, 1, Some("Read-only"), false);
         assert!(rest.contains("Read-only"));
         assert!(!rest.contains("Ctrl+Q quit"));
     }
 
     #[test]
     fn status_prefers_format_notice() {
-        let rest = status_fixed_rest("Rust", 1, 1, 10, Some("Formatted with rustfmt"));
+        let rest = status_fixed_rest("Rust", 1, 1, 10, Some("Formatted with rustfmt"), false);
         assert!(rest.contains("Formatted with rustfmt"));
         assert!(!rest.contains("Ctrl+Q quit"));
         assert!(rest.contains("Ln 1, Col 1"));
         assert!(rest.contains("10 lines"));
+    }
+
+    #[test]
+    fn idun_status_uses_star_and_ctrl_g() {
+        let mut app = crate::app::App::new(&[], true);
+        app.active_buffer_mut().insert("hi");
+        let line = status_line(&app, 80);
+        assert!(line.contains('*'), "{line}");
+        assert!(!line.contains('•'), "{line}");
+        assert!(line.contains("Ctrl+Q quit  Ctrl+G help"), "{line}");
+        assert!(!line.contains("F1"), "{line}");
+        assert!(line.chars().count() <= 80, "{line}");
+    }
+
+    #[test]
+    fn status_hint_stays_f1_when_idun_is_off() {
+        let rest = status_fixed_rest("Rust", 1, 1, 1, None, false);
+        assert!(rest.contains("Ctrl+Q quit  |  F1 help"));
+        assert!(!rest.contains("Ctrl+G"));
     }
 }

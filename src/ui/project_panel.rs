@@ -11,6 +11,10 @@ use crate::theme::Theme;
 use crate::ui::side_panel::{self, header_label, panel_geom, PanelNav, Side};
 
 pub fn project_row_text(row: &FlatRow, width: usize) -> String {
+    project_row_text_clip(row, width, '…')
+}
+
+fn project_row_text_clip(row: &FlatRow, width: usize, clip: char) -> String {
     if width == 0 {
         return String::new();
     }
@@ -27,14 +31,14 @@ pub fn project_row_text(row: &FlatRow, width: usize) -> String {
     let prefix = format!("{indent}{marker}");
     let prefix_cols = prefix.chars().count();
     if prefix_cols >= width {
-        return side_panel::ellipsize(&prefix, width);
+        return side_panel::clip_text(&prefix, width, clip);
     }
     let mut name = row.name.clone();
     if row.is_dir {
         name.push('/');
     }
     let room = width - prefix_cols;
-    format!("{prefix}{}", side_panel::ellipsize(&name, room))
+    format!("{prefix}{}", side_panel::clip_text(&name, room, clip))
 }
 
 pub struct ProjectView<'a> {
@@ -72,9 +76,15 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
 
     let width = geom.list.width as usize;
     let viewport = geom.list.height as usize;
-    let selected_style = Style::default()
-        .fg(Color::from(&theme.editor_fg))
-        .bg(Color::from(&theme.selection_bg));
+    let idun = theme.name == "idun";
+    let clip = if idun { '>' } else { '…' };
+    let selected_style = if idun {
+        Style::default().fg(Color::White)
+    } else {
+        Style::default()
+            .fg(Color::from(&theme.editor_fg))
+            .bg(Color::from(&theme.selection_bg))
+    };
     let file_style = Style::default()
         .fg(Color::from(&theme.editor_fg))
         .bg(Color::from(&theme.editor_bg));
@@ -90,7 +100,7 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
     if rows.is_empty() {
         if viewport > 0 {
             lines.push(Line::from(Span::styled(
-                side_panel::ellipsize(message, width),
+                side_panel::clip_text(message, width, clip),
                 dim,
             )));
         }
@@ -104,10 +114,12 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
             } else {
                 file_style
             };
-            lines.push(Line::from(Span::styled(
-                project_row_text(row, width),
-                style,
-            )));
+            let text = if idun {
+                project_row_text_clip(row, width, '>')
+            } else {
+                project_row_text(row, width)
+            };
+            lines.push(Line::from(Span::styled(text, style)));
         }
     }
     if geom.list.width > 0 && geom.list.height > 0 {
@@ -123,7 +135,8 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
         crate::ui::scrollbar::render(f, geom.scrollbar, bar, theme);
     }
 
-    let sep_lines: Vec<Line> = (0..area.height).map(|_| Line::from("│")).collect();
+    let sep = if idun { "|" } else { "│" };
+    let sep_lines: Vec<Line> = (0..area.height).map(|_| Line::from(sep)).collect();
     let sep_style = Style::default()
         .fg(Color::from(&theme.line_number_fg))
         .bg(Color::from(&theme.editor_bg));

@@ -105,12 +105,17 @@ fn render_ex(f: &mut Frame, area: Rect, bar: OverflowBar, theme: &Theme, always:
         .viewport_content_length(vis);
     let fg = Style::default().fg(Color::from(&theme.editor_fg));
     let accent = Style::default().fg(Color::from(&theme.accent));
+    let (begin, end, track, thumb) = if theme.name == "idun" {
+        ("+", "+", "|", "+")
+    } else {
+        ("↑", "↓", "│", "█")
+    };
     let widget = Scrollbar::default()
         .orientation(ScrollbarOrientation::VerticalRight)
-        .begin_symbol(Some("↑"))
-        .end_symbol(Some("↓"))
-        .track_symbol(Some("│"))
-        .thumb_symbol("█")
+        .begin_symbol(Some(begin))
+        .end_symbol(Some(end))
+        .track_symbol(Some(track))
+        .thumb_symbol(thumb)
         .begin_style(fg)
         .end_style(fg)
         .track_style(fg)
@@ -146,14 +151,32 @@ pub fn render_horizontal(f: &mut Frame, area: Rect, bar: OverflowBar, theme: &Th
     // Same editor background as the text so this row is not a second, taller
     // "bar" behind the line glyphs.
     let bg = Color::from(&theme.editor_bg);
-    let fg = Style::default().fg(Color::from(&theme.editor_fg)).bg(bg);
-    let accent = Style::default().fg(Color::from(&theme.accent)).bg(bg);
+    let fg = if theme.name == "idun" {
+        Style::default().fg(Color::from(&theme.editor_fg))
+    } else {
+        Style::default().fg(Color::from(&theme.editor_fg)).bg(bg)
+    };
+    let accent = if theme.name == "idun" {
+        Style::default().fg(Color::from(&theme.accent))
+    } else {
+        Style::default().fg(Color::from(&theme.accent)).bg(bg)
+    };
+    let (begin, end, track, thumb) = if theme.name == "idun" {
+        ("<", ">", "-", "+")
+    } else {
+        (
+            HORIZONTAL_BEGIN,
+            HORIZONTAL_END,
+            HORIZONTAL_TRACK,
+            HORIZONTAL_THUMB,
+        )
+    };
     let widget = Scrollbar::default()
         .orientation(ScrollbarOrientation::HorizontalBottom)
-        .begin_symbol(Some(HORIZONTAL_BEGIN))
-        .end_symbol(Some(HORIZONTAL_END))
-        .track_symbol(Some(HORIZONTAL_TRACK))
-        .thumb_symbol(HORIZONTAL_THUMB)
+        .begin_symbol(Some(begin))
+        .end_symbol(Some(end))
+        .track_symbol(Some(track))
+        .thumb_symbol(thumb)
         .begin_style(fg)
         .end_style(fg)
         .track_style(fg)

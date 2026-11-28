@@ -10,7 +10,8 @@ use ratatui::Frame;
 use crate::theme::Theme;
 use crate::ui::button::ButtonRow;
 use crate::ui::popups::file_browser::{
-    self, format_recent_label, recent_parent_display, recent_row_click_is_clear, BrowserEntry,
+    self, format_recent_label, format_recent_label_ending, recent_parent_display,
+    recent_row_click_is_clear, BrowserEntry,
 };
 
 /// List focus. Larger than any footer button index.
@@ -82,12 +83,20 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
     let dir_style = Style::default()
         .fg(Color::from(&theme.accent))
         .add_modifier(Modifier::BOLD);
-    let selected = Style::default()
-        .fg(Color::from(&theme.editor_bg))
-        .bg(Color::from(&theme.accent));
-    let error_style = Style::default()
-        .fg(Color::from(&theme.editor_bg))
-        .bg(Color::from(&theme.accent));
+    let selected = if idun {
+        Style::default().fg(Color::White)
+    } else {
+        Style::default()
+            .fg(Color::from(&theme.editor_bg))
+            .bg(Color::from(&theme.accent))
+    };
+    let error_style = if idun {
+        Style::default().fg(Color::White)
+    } else {
+        Style::default()
+            .fg(Color::from(&theme.editor_bg))
+            .bg(Color::from(&theme.accent))
+    };
 
     let (list_start, list_end) = file_browser::list_area(popup, false);
     let body_h = list_end.saturating_sub(list_start).max(1);
@@ -109,8 +118,9 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
     lines.push(Line::from(""));
 
     if let Some(err) = &state.error {
+        let clip = if idun { '>' } else { '…' };
         lines.push(Line::from(Span::styled(
-            file_browser::format_recent_label(err, "", name_budget.max(1)),
+            file_browser::format_recent_label_ending(err, "", name_budget.max(1), clip),
             error_style,
         )));
     } else if state.entries.is_empty() {
@@ -128,7 +138,11 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
             let text = match state.mode {
                 PickerMode::Recent => {
                     let parent = recent_parent_display(&entry.path);
-                    let mut label = format_recent_label(&entry.name, &parent, name_budget);
+                    let mut label = if idun {
+                        format_recent_label_ending(&entry.name, &parent, name_budget, '>')
+                    } else {
+                        format_recent_label(&entry.name, &parent, name_budget)
+                    };
                     let pad = name_budget.saturating_sub(label.chars().count());
                     label.push_str(&" ".repeat(pad));
                     label.push_str(" [x]");
@@ -139,7 +153,11 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
                     if entry.is_dir {
                         name.push('/');
                     }
-                    file_browser::format_recent_label(&name, "", name_budget.max(1))
+                    if idun {
+                        file_browser::format_recent_label_ending(&name, "", name_budget.max(1), '>')
+                    } else {
+                        format_recent_label(&name, "", name_budget.max(1))
+                    }
                 }
             };
             let is_hover = state.row_hover == Some(index);

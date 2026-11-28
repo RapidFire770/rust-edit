@@ -253,6 +253,14 @@ pub struct OpenedFile {
     pub loaded: bool,
 }
 
+fn idun_word_count(words: usize) -> String {
+    if words == 1 {
+        "1 word".to_string()
+    } else {
+        format!("{words} words")
+    }
+}
+
 fn recent_project_entries(paths: &[String]) -> Vec<crate::ui::popups::file_browser::BrowserEntry> {
     paths
         .iter()
@@ -283,7 +291,8 @@ impl App {
             // In memory only. App::new must not call Config::save.
             config.word_wrap = true;
         }
-        let highlighter = SyntaxHighlighter::new();
+        let mut highlighter = SyntaxHighlighter::new();
+        highlighter.idun = idun;
 
         let mut buffers = Vec::new();
         let mut notices: Vec<String> = Vec::new();
@@ -1600,7 +1609,7 @@ impl App {
     pub fn tab_names(&self) -> Vec<String> {
         self.buffers
             .iter()
-            .map(|buf| crate::ui::header::buffer_tab_name(buf, false))
+            .map(|buf| crate::ui::header::buffer_tab_name(buf, self.idun))
             .collect()
     }
 
@@ -2047,9 +2056,10 @@ impl App {
             (sub.split_whitespace().count(), sub.chars().count())
         });
         if self.idun {
-            let mut line = format!("Words: {words}  Characters: {chars}  Lines: {lines}");
-            if let Some((sw, sc)) = selection {
-                line.push_str(&format!("  Selection: {sw} words, {sc} characters"));
+            let mut line = format!("{}, {chars} chars", idun_word_count(words));
+            if let Some((sw, _sc)) = selection {
+                line.push_str(", ");
+                line.push_str(&idun_word_count(sw));
             }
             self.format_status = Some(line);
             return;
@@ -5278,16 +5288,16 @@ mod tests {
         app.active_buffer_mut().insert("one two");
         app.compute_and_show_word_count();
         assert!(!app.show_word_count);
-        assert_eq!(
-            app.format_status.as_deref(),
-            Some("Words: 2  Characters: 7  Lines: 1")
-        );
+        assert_eq!(app.format_status.as_deref(), Some("2 words, 7 chars"));
+        let status = crate::ui::status::status_line(&app, 80);
+        assert!(status.contains("2 words, 7 chars"), "{status}");
+        assert!(status.chars().count() <= 80, "{status}");
 
         app.active_buffer_mut().selection = Some(0..3);
         app.compute_and_show_word_count();
         assert_eq!(
             app.format_status.as_deref(),
-            Some("Words: 2  Characters: 7  Lines: 1  Selection: 1 words, 3 characters")
+            Some("2 words, 7 chars, 1 word")
         );
     }
 

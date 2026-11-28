@@ -5,15 +5,18 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
-use syntect::easy::HighlightLines;
+use syntect::easy::{HighlightLines, ScopeRegionIterator};
 use syntect::highlighting::{FontStyle, HighlightState, ThemeSet};
-use syntect::parsing::{ParseState, SyntaxSet};
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
 use crate::buffer::Language;
+use crate::theme::Theme;
 
 pub struct SyntaxHighlighter {
     pub syntax_set: SyntaxSet,
     pub theme_set: ThemeSet,
+    /// Remap syntect scopes onto `Theme::idun` named ANSI colors.
+    pub idun: bool,
 }
 
 /// Syntect parse + highlight state at a line boundary. Callers cache these so a
@@ -65,6 +68,102 @@ fn ranges_to_spans(ranges: Vec<(syntect::highlighting::Style, &str)>) -> Vec<Spa
     spans
 }
 
+fn idun_fg_style(theme: &Theme, role: &str) -> Style {
+    let color = match role {
+        "keyword" => &theme.keyword,
+        "function" => &theme.function,
+        "type_name" => &theme.type_name,
+        "string" => &theme.string,
+        "number" => &theme.number,
+        "comment" => &theme.comment,
+        _ => &theme.editor_fg,
+    };
+    Style::default().fg(Color::from(color))
+}
+
+fn idun_scope_role(name: &str) -> Option<&'static str> {
+    if name.starts_with("constant.numeric") {
+        return Some("number");
+    }
+    if name.starts_with("entity.name.function")
+        || name.starts_with("support.function")
+        || name.starts_with("variable.function")
+    {
+        return Some("function");
+    }
+    if name.starts_with("storage.type.function") {
+        return Some("keyword");
+    }
+    if name.starts_with("entity.name.type")
+        || name.starts_with("entity.name.class")
+        || name.starts_with("entity.name.struct")
+        || name.starts_with("entity.name.enum")
+        || name.starts_with("support.type")
+        || name.starts_with("support.class")
+        || name.starts_with("storage.type")
+    {
+        return Some("type_name");
+    }
+    if name.starts_with("keyword") || name.starts_with("storage") {
+        return Some("keyword");
+    }
+    None
+}
+
+/// Innermost matching role. A comment or string on the stack keeps that color
+/// so a keyword token inside either one does not pick up bright green.
+fn idun_role(scopes: &[Scope]) -> &'static str {
+    let names: Vec<String> = scopes.iter().map(|scope| scope.to_string()).collect();
+    if names.iter().any(|name| name.starts_with("comment")) {
+        return "comment";
+    }
+    if names.iter().any(|name| name.starts_with("string")) {
+        return "string";
+    }
+    let mut role = "editor_fg";
+    for name in &names {
+        if let Some(next) = idun_scope_role(name) {
+            role = next;
+        }
+    }
+    role
+}
+
+fn idun_line(
+    parse: &mut ParseState,
+    stack: &mut ScopeStack,
+    line: &str,
+    stripped: &str,
+    syntax_set: &SyntaxSet,
+) -> Vec<Span<'static>> {
+    let theme = Theme::idun();
+    let ops = match parse.parse_line(line, syntax_set) {
+        Ok(ops) => ops,
+        Err(_) => {
+            return vec![Span::styled(
+                stripped.to_string(),
+                idun_fg_style(&theme, "editor_fg"),
+            )];
+        }
+    };
+    let mut spans = Vec::new();
+    for (text, op) in ScopeRegionIterator::new(&ops, line) {
+        let _ = stack.apply(op);
+        let trimmed = text.trim_end_matches(['\n', '\r']);
+        if trimmed.is_empty() {
+            continue;
+        }
+        spans.push(Span::styled(
+            trimmed.to_string(),
+            idun_fg_style(&theme, idun_role(stack.as_slice())),
+        ));
+    }
+    if spans.is_empty() {
+        spans.push(Span::raw(""));
+    }
+    spans
+}
+
 impl Default for SyntaxHighlighter {
     fn default() -> Self {
         Self::new()
@@ -83,6 +182,7 @@ impl SyntaxHighlighter {
         Self {
             syntax_set,
             theme_set: ThemeSet::load_defaults(),
+            idun: false,
         }
     }
 
@@ -145,7 +245,7 @@ impl SyntaxHighlighter {
     pub fn highlight(&self, text: &str, lang: Language) -> Vec<Vec<Span<'static>>> {
         let (syntax, theme) = self.syntax_and_theme(lang);
         let mut highlighter = HighlightLines::new(syntax, theme);
-        self.highlight_lines(text.lines(), &mut highlighter)
+        self.highlight_lines(text.lines(), &mut highlighter, lang)
     }
 
     /// Resolve the syntect SyntaxReference + Theme for a language (shared by both
@@ -174,8 +274,13 @@ impl SyntaxHighlighter {
         &self,
         lines: impl Iterator<Item = impl AsRef<str>>,
         highlighter: &mut HighlightLines,
+        lang: Language,
     ) -> Vec<Vec<Span<'static>>> {
         let mut out = Vec::new();
+        let (syntax, _) = self.syntax_and_theme(lang);
+        let mut idun_parse = self
+            .idun
+            .then(|| (ParseState::new(syntax), ScopeStack::new()));
         for line in lines {
             // ropey's `.line(idx)` INCLUDES the trailing terminator (`\n`, and on
             // CRLF files a stray `\r` precedes it). Callers (the cache path) feed
@@ -191,7 +296,17 @@ impl SyntaxHighlighter {
                 .highlight_line(&highlighted_line, &self.syntax_set)
                 .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), stripped)]);
 
-            out.push(ranges_to_spans(ranges));
+            if let Some((parse, stack)) = idun_parse.as_mut() {
+                out.push(idun_line(
+                    parse,
+                    stack,
+                    &highlighted_line,
+                    stripped,
+                    &self.syntax_set,
+                ));
+            } else {
+                out.push(ranges_to_spans(ranges));
+            }
         }
 
         // If input was empty, ensure at least one empty line entry.
@@ -215,7 +330,7 @@ impl SyntaxHighlighter {
     ) -> Vec<Vec<Span<'static>>> {
         let (syntax, theme) = self.syntax_and_theme(lang);
         let mut highlighter = HighlightLines::new(syntax, theme);
-        self.highlight_lines(lines, &mut highlighter)
+        self.highlight_lines(lines, &mut highlighter, lang)
     }
 
     /// Convenience: highlight only a visible window of lines (0-based, count).
@@ -280,6 +395,12 @@ impl SyntaxHighlighter {
             return (Vec::new(), start_state);
         }
         let (_syntax, theme) = self.syntax_and_theme(lang);
+        let mut idun_cursor = self.idun.then(|| {
+            (
+                start_state.parse.clone(),
+                start_state.highlight.path.clone(),
+            )
+        });
         let mut h = HighlightLines::from_state(theme, start_state.highlight, start_state.parse);
         let mut out = Vec::new();
         let end = end_line.min(lines.len());
@@ -289,7 +410,12 @@ impl SyntaxHighlighter {
             let ranges = h
                 .highlight_line(&highlighted_line, &self.syntax_set)
                 .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), stripped)]);
-            if i >= span_start {
+            if let Some((parse, stack)) = idun_cursor.as_mut() {
+                let spans = idun_line(parse, stack, &highlighted_line, stripped, &self.syntax_set);
+                if i >= span_start {
+                    out.push(spans);
+                }
+            } else if i >= span_start {
                 out.push(ranges_to_spans(ranges));
             }
         }
@@ -583,5 +709,20 @@ mod tests {
             fg_containing(&block[1], "still"),
             "a block comment continues onto the next line"
         );
+    }
+
+    #[test]
+    fn idun_rust_fn_is_light_green_without_modifiers() {
+        let mut sh = SyntaxHighlighter::new();
+        sh.idun = true;
+        let lines = sh.highlight("fn main() {}", Language::Rust);
+        let span = lines[0]
+            .iter()
+            .find(|span| span.content.split_whitespace().any(|word| word == "fn"))
+            .expect("fn span");
+        assert_eq!(span.style.fg, Some(ratatui::style::Color::LightGreen));
+        assert_eq!(span.style.add_modifier, ratatui::style::Modifier::empty());
+        assert_eq!(span.style.sub_modifier, ratatui::style::Modifier::empty());
+        assert!(span.style.bg.is_none());
     }
 }
