@@ -85,13 +85,22 @@ pub fn idun_find_hint() -> &'static str {
     "Tab: field  n/N: move  r: replace  Esc: close"
 }
 
-pub fn render_bar(
-    f: &mut Frame,
-    area: Rect,
+/// Columns for one Idun query or replace field.
+///
+/// The labels, both brackets, and the full hint have to finish by column 80
+/// when the terminal is 80 wide. A longer value scrolls inside that width.
+fn idun_field_cols(width: usize) -> usize {
+    let chrome = " Find:".len() + " [".len() + "] ".len() + "Rep:".len() + " [".len() + "] ".len();
+    let room = width.saturating_sub(chrome + idun_find_hint().chars().count());
+    (room / 2).max(1)
+}
+
+fn bar_spans(
     state: &FindState,
     theme: &crate::theme::Theme,
     idun: bool,
-) {
+    width: usize,
+) -> Vec<Span<'static>> {
     let bg = Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White);
     let dim = Style::default()
         .bg(Color::Rgb(50, 50, 70))
@@ -105,8 +114,14 @@ pub fn render_bar(
     // Budget the query/replace fields to a fraction of the bar width so a long
     // query never pushes the toggles and hints off-screen (the bar scales with
     // the window size). Reserve columns for the fixed scaffolding.
-    let w = area.width as usize;
-    let field_budget = (w.saturating_sub(46) / 3).max(6);
+    // Idun drops the match count and the c/x/w toggles so the hint finishes
+    // inside 80 columns, and each field keeps a fixed width so typing scrolls.
+    let w = width;
+    let field_budget = if idun {
+        idun_field_cols(w)
+    } else {
+        (w.saturating_sub(46) / 3).max(6)
+    };
 
     let qstyle = if state.focus == FindFocus::Query {
         accent
@@ -142,29 +157,30 @@ pub fn render_bar(
     ));
     spans.push(Span::styled("] ", rstyle));
 
-    spans.push(Span::styled(
-        format!("| {} matches ", state.matches.len()),
-        bg,
-    ));
-
-    // Render each toggle on its own so an active one stands out (accent) while
-    // inactive ones stay dim — makes the c/x/w options easier to discover.
-    spans.push(Span::styled("| ", dim));
-    for (ch, on, label) in [
-        ('c', state.case_sensitive, "case "),
-        ('x', state.use_regex, "regex "),
-        ('w', state.whole_word, "word "),
-    ] {
-        let ch = if on { ch.to_ascii_uppercase() } else { ch };
-        let style = if on { accent } else { dim };
-        spans.push(Span::styled(format!("[{ch}]{label}"), style));
-    }
-
     // Right-side focus/hint depends on mode. In Command mode the nav keys are live.
-    // Idun uses one ASCII hint; the « hints stay for a normal terminal.
+    // Idun uses one ASCII hint and leaves out the match count and toggles.
+    // The « hints stay for a normal terminal.
     if idun {
         spans.push(Span::styled(idun_find_hint(), dim));
     } else {
+        spans.push(Span::styled(
+            format!("| {} matches ", state.matches.len()),
+            bg,
+        ));
+
+        // Render each toggle on its own so an active one stands out (accent) while
+        // inactive ones stay dim — makes the c/x/w options easier to discover.
+        spans.push(Span::styled("| ", dim));
+        for (ch, on, label) in [
+            ('c', state.case_sensitive, "case "),
+            ('x', state.use_regex, "regex "),
+            ('w', state.whole_word, "word "),
+        ] {
+            let ch = if on { ch.to_ascii_uppercase() } else { ch };
+            let style = if on { accent } else { dim };
+            spans.push(Span::styled(format!("[{ch}]{label}"), style));
+        }
+
         match state.focus {
             FindFocus::Query => {
                 spans.push(Span::styled("« typing query — Tab=next  Esc=close ", dim))
@@ -179,7 +195,24 @@ pub fn render_bar(
         }
     }
 
-    let bar = Paragraph::new(Line::from(spans)).style(bg);
+    spans
+}
+
+pub fn render_bar(
+    f: &mut Frame,
+    area: Rect,
+    state: &FindState,
+    theme: &crate::theme::Theme,
+    idun: bool,
+) {
+    let bg = Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White);
+    let bar = Paragraph::new(Line::from(bar_spans(
+        state,
+        theme,
+        idun,
+        area.width as usize,
+    )))
+    .style(bg);
     f.render_widget(bar, area);
 }
 
@@ -198,6 +231,28 @@ mod tests {
 
     fn shown(spans: &[Span]) -> String {
         spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn idun_find_hint_finishes_by_column_80() {
+        let theme = crate::theme::Theme::default();
+        let empty = shown(&bar_spans(&FindState::new(), &theme, true, 80));
+        assert!(empty.ends_with(idun_find_hint()), "{empty}");
+        assert!(empty.chars().count() <= 80, "{}", empty.chars().count());
+        assert!(!empty.contains("matches"), "{empty}");
+        assert!(!empty.contains('«'), "{empty}");
+
+        let mut full = FindState::new();
+        full.query = "q".repeat(80);
+        full.replace = "r".repeat(80);
+        let text = shown(&bar_spans(&full, &theme, true, 80));
+        assert!(text.ends_with(idun_find_hint()), "{text}");
+        assert!(
+            text.chars().count() <= 80,
+            "{text} {}",
+            text.chars().count()
+        );
+        assert!(text.chars().filter(|ch| *ch == 'q').count() < 80);
     }
 
     #[test]

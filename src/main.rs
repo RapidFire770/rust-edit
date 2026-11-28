@@ -300,7 +300,7 @@ fn apply_help_scroll(app: &mut App, delta: i32) {
 
 fn apply_help_scrollbar_at(app: &mut App, y: u16) {
     let popup = popups::help::help_rect(term_area(), app.idun);
-    let sb = popups::help::help_scrollbar_rect(popup);
+    let sb = popups::help::help_scrollbar_rect(popup, app.idun);
     let bar =
         popups::help::help_overflow_bar(app.help_tab, popup, app.help_content_scroll.0, app.idun);
     if let Some(pos) = bar.target_for_row(y, sb) {
@@ -2925,13 +2925,19 @@ fn handle_help_key(code: KeyCode, app: &mut App) {
         KeyCode::Up | KeyCode::Char('k') => apply_help_scroll(app, -1),
         KeyCode::Down | KeyCode::Char('j') => apply_help_scroll(app, 1),
         KeyCode::PageUp => {
-            let vis =
-                popups::help::help_body_area(popups::help::help_rect(term_area(), app.idun)).height;
+            let vis = popups::help::help_body_area(
+                popups::help::help_rect(term_area(), app.idun),
+                app.idun,
+            )
+            .height;
             apply_help_scroll(app, -(vis as i32).max(1));
         }
         KeyCode::PageDown => {
-            let vis =
-                popups::help::help_body_area(popups::help::help_rect(term_area(), app.idun)).height;
+            let vis = popups::help::help_body_area(
+                popups::help::help_rect(term_area(), app.idun),
+                app.idun,
+            )
+            .height;
             apply_help_scroll(app, (vis as i32).max(1));
         }
         _ => {}

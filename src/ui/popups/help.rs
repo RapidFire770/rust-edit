@@ -232,6 +232,7 @@ fn idun_help_rows() -> &'static [Row<'static>] {
         ("Format", "On the Tools menu"),
         ("Spelling", "On the Tools menu"),
         ("Dictionary", "On the Tools menu"),
+        ("Function List and Variables List", "On the Tools menu"),
         ("F1–F8 and Alt", "do not arrive"),
     ]
 }
@@ -329,17 +330,23 @@ pub fn help_inner(popup: Rect) -> Rect {
     )
 }
 
-/// Scrollable body: skips the pinned tab strip + blank row, leaves the footer.
-pub fn help_body_area(popup: Rect) -> Rect {
+/// Scrollable body. The normal page skips the tab strip and the blank row
+/// under it, and leaves the footer. Idun paints no tabs, so those two rows
+/// belong to the key table and only the footer is reserved.
+pub fn help_body_area(popup: Rect, idun: bool) -> Rect {
     let inner = help_inner(popup);
+    if idun {
+        let h = inner.height.saturating_sub(1);
+        return Rect::new(inner.x, inner.y, inner.width, h);
+    }
     let y = inner.y.saturating_add(2);
     let h = inner.height.saturating_sub(3);
     Rect::new(inner.x, y, inner.width, h)
 }
 
 /// Rightmost column of the help body (scrollbar track).
-pub fn help_scrollbar_rect(popup: Rect) -> Rect {
-    let body = help_body_area(popup);
+pub fn help_scrollbar_rect(popup: Rect, idun: bool) -> Rect {
+    let body = help_body_area(popup, idun);
     Rect::new(
         body.x.saturating_add(body.width.saturating_sub(1)),
         body.y,
@@ -357,7 +364,7 @@ fn displayed_help_lines(tab: HelpTab, idun: bool) -> usize {
 }
 
 pub fn help_overflow_bar(tab: HelpTab, popup: Rect, scroll_row: u16, idun: bool) -> OverflowBar {
-    let body = help_body_area(popup);
+    let body = help_body_area(popup, idun);
     OverflowBar {
         total: displayed_help_lines(tab, idun),
         position: scroll_row as usize,
@@ -382,7 +389,7 @@ pub fn help_click_is_scrollbar(
     if !bar.overflowing() {
         return false;
     }
-    let sb = help_scrollbar_rect(popup);
+    let sb = help_scrollbar_rect(popup, idun);
     sb.width > 0
         && x >= sb.x as usize
         && x < (sb.x + sb.width) as usize
@@ -391,7 +398,7 @@ pub fn help_click_is_scrollbar(
 }
 
 pub fn clamp_help_scroll(scroll: u16, tab: HelpTab, popup: Rect, idun: bool) -> u16 {
-    let vis = help_body_area(popup).height as usize;
+    let vis = help_body_area(popup, idun).height as usize;
     let total = displayed_help_lines(tab, idun);
     let max = total.saturating_sub(vis);
     (scroll as usize).min(max) as u16
@@ -491,7 +498,7 @@ pub fn render(
 ) {
     let popup = help_rect(area, idun);
     let inner = help_inner(popup);
-    let body = help_body_area(popup);
+    let body = help_body_area(popup, idun);
     let scroll_y = clamp_help_scroll(scroll.0, tab, popup, idun);
     let bar = help_overflow_bar(tab, popup, scroll_y, idun);
 
@@ -552,7 +559,7 @@ pub fn render(
         f.render_widget(para, content);
     }
 
-    scrollbar::render(f, help_scrollbar_rect(popup), bar, theme);
+    scrollbar::render(f, help_scrollbar_rect(popup, idun), bar, theme);
 
     if inner.height > 0 {
         let footer_area = Rect::new(
@@ -582,6 +589,17 @@ mod tests {
     }
 
     #[test]
+    fn idun_help_body_uses_the_tab_rows() {
+        let popup = help_rect(Rect::new(0, 0, 80, 24), true);
+        let inner = help_inner(popup);
+        let body = help_body_area(popup, true);
+        assert_eq!(body.y, inner.y);
+        assert_eq!(body.height, inner.height.saturating_sub(1));
+        let normal = help_rect(typical_term(), false);
+        assert!(help_body_area(normal, false).y > help_inner(normal).y);
+    }
+
+    #[test]
     fn idun_help_rect_is_the_whole_terminal() {
         let area = Rect::new(0, 0, 80, 24);
         assert_eq!(help_rect(area, true), area);
@@ -591,7 +609,7 @@ mod tests {
     #[test]
     fn help_shortcuts_overflows_default_popup() {
         let popup = help_rect(typical_term(), false);
-        let vis = help_body_area(popup).height as usize;
+        let vis = help_body_area(popup, false).height as usize;
         assert!(help_body_line_count(HelpTab::Shortcuts) > vis);
         assert!(help_overflow_bar(HelpTab::Shortcuts, popup, 0, false).overflowing());
     }
@@ -605,7 +623,7 @@ mod tests {
     #[test]
     fn clamp_help_scroll_caps_at_max() {
         let popup = help_rect(typical_term(), false);
-        let vis = help_body_area(popup).height as usize;
+        let vis = help_body_area(popup, false).height as usize;
         let total = help_body_line_count(HelpTab::Shortcuts);
         let max = total.saturating_sub(vis) as u16;
         assert_eq!(clamp_help_scroll(0, HelpTab::Shortcuts, popup, false), 0);
@@ -624,15 +642,15 @@ mod tests {
         let popup = help_rect(typical_term(), false);
         // handle_help_click uses popup.y + 1 as the tab row.
         assert_eq!(help_inner(popup).y, popup.y + 1);
-        let body = help_body_area(popup);
+        let body = help_body_area(popup, false);
         assert!(body.y > popup.y + 1, "body must sit below the tab strip");
     }
 
     #[test]
     fn help_scrollbar_rect_is_rightmost_body_column() {
         let popup = help_rect(typical_term(), false);
-        let body = help_body_area(popup);
-        let sb = help_scrollbar_rect(popup);
+        let body = help_body_area(popup, false);
+        let sb = help_scrollbar_rect(popup, false);
         assert_eq!(sb.y, body.y);
         assert_eq!(sb.height, body.height);
         assert_eq!(sb.width, 1);
@@ -736,6 +754,8 @@ mod tests {
             "Format",
             "Spelling",
             "Dictionary",
+            "Function List",
+            "Variables List",
             "F1–F8",
             "Alt",
         ] {
@@ -824,7 +844,7 @@ mod tests {
     #[test]
     fn help_click_is_scrollbar_false_when_about_fits() {
         let popup = help_rect(typical_term(), false);
-        let sb = help_scrollbar_rect(popup);
+        let sb = help_scrollbar_rect(popup, false);
         assert!(!help_click_is_scrollbar(
             sb.x as usize,
             sb.y as usize,
