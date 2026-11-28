@@ -72,13 +72,16 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
         pad_header_spans(&mut header_spans, &mut col, geom.x, menu_base_style);
         let name = names.get(geom.index).map(String::as_str).unwrap_or("");
         if geom.index == app.active {
-            let (label, sep) = split_tab_label(name, geom);
+            let (label, sep) = split_tab_label(name, geom, false);
             header_spans.push(Span::styled(label, active_tab_style));
             if !sep.is_empty() {
                 header_spans.push(Span::styled(sep, inactive_tab_style));
             }
         } else {
-            header_spans.push(Span::styled(tab_label(name, geom), inactive_tab_style));
+            header_spans.push(Span::styled(
+                tab_label(name, geom, false),
+                inactive_tab_style,
+            ));
         }
         col += geom.width;
     }
@@ -114,9 +117,9 @@ fn pad_header_spans(spans: &mut Vec<Span>, col: &mut usize, target: usize, style
 }
 
 /// Full tab widget text (`[ name ]` plus trailing space), clipped to `geom.width`.
-fn tab_label(name: &str, geom: &TabGeom) -> String {
+fn tab_label(name: &str, geom: &TabGeom, ascii: bool) -> String {
     let inner = geom.width.saturating_sub(5);
-    let inner_text = tab_inner_text(name, inner);
+    let inner_text = tab_inner_text(name, inner, ascii);
 
     let mut label = format!("[ {inner_text} ] ");
     let count = label.chars().count();
@@ -132,12 +135,14 @@ fn tab_label(name: &str, geom: &TabGeom) -> String {
 
 /// Pad or ellipsize `name` to exactly `inner` chars (0 inner → empty).
 /// Short names are centered; leftover pad goes on the right when `inner - len` is odd.
-/// If `name` ends with `•` and must shrink, keep `•` as the last character.
-fn tab_inner_text(name: &str, inner: usize) -> String {
+/// If `name` ends with `•` or `*` and must shrink, keep that mark as the last character.
+fn tab_inner_text(name: &str, inner: usize, ascii: bool) -> String {
     if inner == 0 {
         return String::new();
     }
-    let modified = name.ends_with('•');
+    let clip = if ascii { '>' } else { '…' };
+    let mod_mark = if ascii { '*' } else { '•' };
+    let modified = name.ends_with('•') || name.ends_with('*');
     let stem: String = if modified {
         name.chars()
             .take(name.chars().count().saturating_sub(1))
@@ -155,25 +160,25 @@ fn tab_inner_text(name: &str, inner: usize) -> String {
         let mut s = " ".repeat(left);
         s.push_str(&stem);
         if modified {
-            s.push('•');
+            s.push(mod_mark);
         }
         s.push_str(&" ".repeat(right));
         return s;
     }
 
     if modified && inner >= 2 {
-        let keep = inner - 2; // room for … and •
+        let keep = inner - 2; // room for clip and modified mark
         let mut s: String = stem.chars().take(keep).collect();
-        s.push('…');
-        s.push('•');
+        s.push(clip);
+        s.push(mod_mark);
         return s;
     }
     if modified && inner == 1 {
-        return "•".to_string();
+        return mod_mark.to_string();
     }
     let keep = inner.saturating_sub(1);
     let mut s: String = stem.chars().take(keep).collect();
-    s.push('…');
+    s.push(clip);
     s
 }
 
@@ -183,8 +188,8 @@ fn tab_inner_text(name: &str, inner: usize) -> String {
 /// highlight ending at the closing `]`. Otherwise returns `(whole_label, "")`
 /// and the caller paints a single span (clipped/ellipsed tabs never have the
 /// trailing-space issue).
-fn split_tab_label(name: &str, geom: &TabGeom) -> (String, String) {
-    let label = tab_label(name, geom);
+fn split_tab_label(name: &str, geom: &TabGeom, ascii: bool) -> (String, String) {
+    let label = tab_label(name, geom, ascii);
     if geom.clipped || !label.ends_with(' ') {
         return (label, String::new());
     }
@@ -585,8 +590,8 @@ pub fn hit_test_header(x: usize, layout: &TabStripLayout) -> HeaderHit {
     HeaderHit::Miss
 }
 
-/// Filename or `"untitled"`, plus `'•'` if the buffer is modified.
-pub fn buffer_tab_name(buf: &crate::buffer::Buffer) -> String {
+/// Filename or `"untitled"`, plus `'•'` or `'*'` when modified (`ascii` selects which).
+pub fn buffer_tab_name(buf: &crate::buffer::Buffer, ascii: bool) -> String {
     let mut name = buf
         .path
         .as_ref()
@@ -595,7 +600,7 @@ pub fn buffer_tab_name(buf: &crate::buffer::Buffer) -> String {
         .unwrap_or("untitled")
         .to_string();
     if buf.is_modified {
-        name.push('•');
+        name.push(if ascii { '*' } else { '•' });
     }
     name
 }
@@ -777,7 +782,7 @@ mod tests {
         assert_eq!(l.tabs.len(), 1);
         assert_eq!(l.tabs[0].width, TAB_COLS);
         assert_eq!(l.plus_x, MENU_BLOCK_COLS + TAB_COLS);
-        let label = tab_label("main.rs•", &l.tabs[0]);
+        let label = tab_label("main.rs•", &l.tabs[0], false);
         assert!(label.contains('•'));
         assert_eq!(label.chars().count(), TAB_COLS);
     }
@@ -790,7 +795,7 @@ mod tests {
             width: TAB_COLS,
             clipped: false,
         };
-        let s = tab_label("untitled", &full);
+        let s = tab_label("untitled", &full, false);
         // "untitled" (8) in 9 columns: pad 1, all of it on the right.
         assert_eq!(s, "[ untitled  ] ");
         assert_eq!(s.chars().count(), TAB_COLS);
@@ -802,7 +807,7 @@ mod tests {
             width: 13,
             clipped: false,
         };
-        let s = tab_label("untitled", &honored);
+        let s = tab_label("untitled", &honored, false);
         assert_eq!(s, "[ untitled ] ");
         assert_eq!(s.chars().count(), 13);
 
@@ -812,7 +817,7 @@ mod tests {
             width: 10,
             clipped: true,
         };
-        let s = tab_label("untitled", &clip);
+        let s = tab_label("untitled", &clip, false);
         assert_eq!(s, "[ unti… ] ");
         assert_eq!(s.chars().count(), 10);
     }
@@ -825,7 +830,7 @@ mod tests {
             width: TAB_COLS,
             clipped: false,
         };
-        let (label, sep) = split_tab_label("untitled", &full);
+        let (label, sep) = split_tab_label("untitled", &full, false);
         assert_eq!(label, "[ untitled  ]");
         assert_eq!(sep, " ");
         assert_eq!(label.chars().count(), TAB_COLS - 1);
@@ -839,7 +844,7 @@ mod tests {
             width: 10,
             clipped: true,
         };
-        let (label, sep) = split_tab_label("untitled", &clip);
+        let (label, sep) = split_tab_label("untitled", &clip, false);
         assert_eq!(label, "[ unti… ] ");
         assert_eq!(sep, "");
     }
@@ -847,14 +852,25 @@ mod tests {
     #[test]
     fn buffer_tab_name_untitled_unmodified() {
         let buf = crate::buffer::Buffer::new();
-        assert_eq!(buffer_tab_name(&buf), "untitled");
+        assert_eq!(buffer_tab_name(&buf, false), "untitled");
     }
 
     #[test]
     fn buffer_tab_name_appends_bullet_when_modified() {
         let mut buf = crate::buffer::Buffer::new();
         buf.is_modified = true;
-        assert_eq!(buffer_tab_name(&buf), "untitled•");
+        assert_eq!(buffer_tab_name(&buf, false), "untitled•");
+    }
+
+    #[test]
+    fn ascii_tabs_use_star_and_angle() {
+        let mut buf = crate::buffer::Buffer::new();
+        buf.is_modified = true;
+        assert_eq!(buffer_tab_name(&buf, true), "untitled*");
+        let inner = tab_inner_text("very-long-filename.rs*", 9, true);
+        assert!(inner.ends_with('*'), "{inner}");
+        assert!(inner.contains('>'), "{inner}");
+        assert!(!inner.contains('…'), "{inner}");
     }
 
     #[test]
@@ -897,13 +913,18 @@ mod tests {
     #[test]
     fn tab_inner_text_pads_short_names_and_ellipsizes_long() {
         assert_eq!(
-            tab_inner_text("untitled", TAB_INNER_COLS).chars().count(),
+            tab_inner_text("untitled", TAB_INNER_COLS, false)
+                .chars()
+                .count(),
             TAB_INNER_COLS
         );
         // 8-char name in 9: leftover pad of 1 sits on the right.
-        assert_eq!(tab_inner_text("untitled", TAB_INNER_COLS), "untitled ");
-        assert_eq!(tab_inner_text("a", TAB_INNER_COLS), "    a    ");
-        let long = tab_inner_text("highlight_cache.rs", TAB_INNER_COLS);
+        assert_eq!(
+            tab_inner_text("untitled", TAB_INNER_COLS, false),
+            "untitled "
+        );
+        assert_eq!(tab_inner_text("a", TAB_INNER_COLS, false), "    a    ");
+        let long = tab_inner_text("highlight_cache.rs", TAB_INNER_COLS, false);
         assert_eq!(long.chars().count(), TAB_INNER_COLS);
         assert!(long.ends_with('…'), "got {long:?}");
         assert!(!long.contains("cache.rs"));
@@ -911,7 +932,7 @@ mod tests {
 
     #[test]
     fn tab_inner_text_keeps_modified_bullet_when_truncating() {
-        let inner = tab_inner_text("very-long-filename.rs•", TAB_INNER_COLS);
+        let inner = tab_inner_text("very-long-filename.rs•", TAB_INNER_COLS, false);
         assert_eq!(inner.chars().count(), TAB_INNER_COLS);
         assert!(inner.ends_with('•'), "got {inner:?}");
         assert!(inner.contains('…'), "got {inner:?}");

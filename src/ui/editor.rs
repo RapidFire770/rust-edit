@@ -156,6 +156,7 @@ fn render_unwrapped(
             None,
             spell.as_ref(),
             Color::from(&theme.spell_error),
+            false,
         ));
         lines.push(Line::from(spans));
     }
@@ -254,6 +255,7 @@ fn render_wrapped(
                 Some(sub_start_byte..sub_end_byte),
                 spell.as_ref(),
                 Color::from(&theme.spell_error),
+                false,
             ));
             lines.push(Line::from(spans));
         }

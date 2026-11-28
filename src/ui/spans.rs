@@ -18,6 +18,7 @@ pub fn paint_line_spans(
     byte_clip: Option<Range<usize>>,
     misspellings: &[Range<usize>],
     spell_color: Color,
+    spell_as_color: bool,
 ) -> Vec<Span<'static>> {
     let mut out: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
@@ -36,9 +37,13 @@ pub fn paint_line_spans(
                 let selected = selection.is_some_and(|sel| sel.contains(&abs_byte));
                 let mut style = sp.style;
                 if misspellings.iter().any(|range| range.contains(&abs_byte)) {
-                    style = style
-                        .add_modifier(Modifier::UNDERLINED)
-                        .underline_color(spell_color);
+                    style = if spell_as_color {
+                        style.fg(spell_color)
+                    } else {
+                        style
+                            .add_modifier(Modifier::UNDERLINED)
+                            .underline_color(spell_color)
+                    };
                 }
                 if selected {
                     style = style.patch(selection_style);
@@ -102,6 +107,7 @@ mod tests {
             None,
             &[],
             Color::Red,
+            false,
         );
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].content, "fn ");
@@ -120,6 +126,7 @@ mod tests {
             None,
             &[],
             Color::Red,
+            false,
         );
         let joined: String = out.iter().map(|s| s.content.clone().into_owned()).collect();
         assert_eq!(joined, "fn main()");
@@ -138,6 +145,7 @@ mod tests {
             None,
             &[],
             Color::Red,
+            false,
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].content, "efghij");
@@ -155,6 +163,7 @@ mod tests {
             Some(3..7),
             &[],
             Color::Red,
+            false,
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].content, "defg");
@@ -164,7 +173,7 @@ mod tests {
     fn empty_highlight_emits_selection_space() {
         let sel = 0..1;
         let style = Style::default().bg(Color::Blue);
-        let out = paint_line_spans(&[], 0, 0, Some(&sel), style, None, &[], Color::Red);
+        let out = paint_line_spans(&[], 0, 0, Some(&sel), style, None, &[], Color::Red, false);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].content, " ");
         assert_eq!(out[0].style, style);
@@ -183,6 +192,7 @@ mod tests {
             None,
             &[],
             Color::Red,
+            false,
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].content, " ");
@@ -203,6 +213,7 @@ mod tests {
             Some(1..5),
             &[],
             Color::Red,
+            false,
         );
         assert!(out.is_empty());
     }
@@ -220,6 +231,7 @@ mod tests {
             Some(0..1),
             &[],
             Color::Red,
+            false,
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].content, " ");
@@ -238,6 +250,7 @@ mod tests {
             None,
             &[4..7],
             Color::Red,
+            false,
         );
         let teh = out.iter().find(|span| span.content == "teh").unwrap();
         assert!(teh.style.add_modifier.contains(Modifier::UNDERLINED));
@@ -246,5 +259,25 @@ mod tests {
         let say = out.iter().find(|span| span.content == "say").unwrap();
         assert!(!say.style.add_modifier.contains(Modifier::UNDERLINED));
         assert_eq!(say.style.bg, Some(Color::Blue));
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn misspelling_as_color_when_idun_mode() {
+        let spell = Color::LightRed;
+        let out = paint_line_spans(
+            &[hl("say teh now", Color::White)],
+            0,
+            0,
+            None,
+            Style::default(),
+            None,
+            &[4..7],
+            spell,
+            true,
+        );
+        let teh = out.iter().find(|span| span.content == "teh").unwrap();
+        assert_eq!(teh.style.fg, Some(spell));
+        assert!(!teh.style.add_modifier.contains(Modifier::UNDERLINED));
     }
 }

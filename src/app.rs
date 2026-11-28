@@ -1572,7 +1572,7 @@ impl App {
     pub fn tab_names(&self) -> Vec<String> {
         self.buffers
             .iter()
-            .map(crate::ui::header::buffer_tab_name)
+            .map(|buf| crate::ui::header::buffer_tab_name(buf, false))
             .collect()
     }
 

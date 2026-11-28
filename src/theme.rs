@@ -317,6 +317,30 @@ impl Theme {
     /// Classic CRT phosphor-green look: black background, green foreground
     /// family. Comments dim green, strings/numbers brighter green, keywords
     /// bright green+bold.
+    /// ANSI-only palette for Idun / vt100 terminals (C64 Ultimate cartridge).
+    pub fn idun() -> Self {
+        Self {
+            name: "idun".to_string(),
+            header_bg: ColorDef::Named("black".to_string()),
+            header_fg: ColorDef::Named("white".to_string()),
+            editor_bg: ColorDef::Named("black".to_string()),
+            editor_fg: ColorDef::Named("green".to_string()),
+            status_bg: ColorDef::Named("black".to_string()),
+            status_fg: ColorDef::Named("white".to_string()),
+            line_number_fg: ColorDef::Named("green".to_string()),
+            selection_bg: ColorDef::Named("white".to_string()),
+            cursor_fg: ColorDef::Named("white".to_string()),
+            keyword: ColorDef::Named("lightgreen".to_string()),
+            string: ColorDef::Named("cyan".to_string()),
+            comment: ColorDef::Named("blue".to_string()),
+            function: ColorDef::Named("lightgreen".to_string()),
+            number: ColorDef::Named("cyan".to_string()),
+            type_name: ColorDef::Named("lightgreen".to_string()),
+            accent: ColorDef::Named("white".to_string()),
+            spell_error: ColorDef::Named("lightred".to_string()),
+        }
+    }
+
     pub fn terminal_green() -> Self {
         Self {
             name: "terminal-green".to_string(),
@@ -407,7 +431,11 @@ impl Theme {
     }
 
     pub fn selection_style(&self) -> Style {
-        Style::default().bg(Color::from(&self.selection_bg))
+        if self.name == "idun" {
+            Style::default().fg(Color::White)
+        } else {
+            Style::default().bg(Color::from(&self.selection_bg))
+        }
     }
 
     pub fn accent_style(&self) -> Style {
@@ -519,6 +547,18 @@ mod tests {
         assert!(ColorDef::parse_input("#zzz").is_err());
         assert!(ColorDef::parse_input("#12345").is_err());
         assert!(ColorDef::parse_input("purplish").is_err());
+    }
+
+    #[test]
+    fn idun_theme_uses_named_ansi_colors() {
+        let theme = Theme::idun();
+        assert_eq!(Color::from(&theme.editor_fg), Color::Green);
+        assert_eq!(Color::from(&theme.keyword), Color::LightGreen);
+        assert_eq!(Color::from(&theme.string), Color::Cyan);
+        assert_eq!(Color::from(&theme.comment), Color::Blue);
+        assert_eq!(Color::from(&theme.spell_error), Color::LightRed);
+        assert_eq!(theme.selection_style().fg, Some(Color::White));
+        assert_eq!(theme.selection_style().bg, None);
     }
 
     #[test]
