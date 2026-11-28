@@ -30,6 +30,8 @@ pub struct App {
     pub theme: Theme,
     /// C64 / vt100 session. Word wrap and the ANSI theme stay in memory.
     pub idun: bool,
+    /// Cut/copy yank buffer when `idun` (no OS clipboard).
+    idun_clipboard: Option<String>,
     /// Selection latch for a keyboard without Shift+arrow. Starts false.
     pub select_latched: bool,
     /// The next draw clears the terminal, then this returns to false.
@@ -330,6 +332,7 @@ impl App {
             config,
             theme,
             idun,
+            idun_clipboard: None,
             select_latched: false,
             redraw_all: false,
             highlighter,
@@ -1676,7 +1679,12 @@ impl App {
             let (row, _) = buf.cursor_position();
             buf.line(row)
         };
-        self.clipboard.copy(&text)
+        if self.idun {
+            self.idun_clipboard = Some(text);
+            true
+        } else {
+            self.clipboard.copy(&text)
+        }
     }
 
     pub fn cut(&mut self) {
@@ -1687,7 +1695,12 @@ impl App {
     }
 
     pub fn paste(&mut self) {
-        if let Some(text) = self.clipboard.paste() {
+        let text = if self.idun {
+            self.idun_clipboard.clone()
+        } else {
+            self.clipboard.paste()
+        };
+        if let Some(text) = text {
             self.active_buffer_mut().insert(&text);
         }
     }
@@ -3923,6 +3936,18 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use std::time::Instant;
+
+    #[test]
+    fn idun_copy_does_not_require_a_display() {
+        let mut app = App::new(&[], true);
+        app.active_buffer_mut().insert_char('a');
+        app.active_buffer_mut().select_all();
+        app.copy_selection_or_line();
+        app.active_buffer_mut().move_end(false);
+        app.paste();
+        let text = app.active_buffer().rope.to_string();
+        assert_eq!(text.matches('a').count(), 2);
+    }
 
     fn unique_temp_file(contents: &str) -> PathBuf {
         let mut p = std::env::temp_dir();

@@ -294,6 +294,16 @@ Ubuntu 24.04, Debian 13, Fedora 40 and newer, and Arch meet the library and kern
 
 rust-edit is aimed at common Linux terminals, including kitty, WezTerm, Alacritty, foot, and GNOME Terminal.
 
+### Commodore 64 through an Idun cartridge
+
+On the cartridge's terminal (`TERM=vt100`), rust-edit switches to a 24-row layout by itself. The binary has to be built for the Pi:
+
+```bash
+cargo build --release --target aarch64-unknown-linux-musl
+```
+
+Copy `target/aarch64-unknown-linux-musl/release/rust-edit` to `~/.local/bin/rust-edit` on the cartridge. F1 through F8 do not reach the program. Help is Ctrl+G. The menus are Ctrl+P.
+
 ## Contributing
 
 Bug reports and changes are welcome on [GitHub][repo-url]. For a display problem, name your terminal and include the output of `rust-edit --version`.
