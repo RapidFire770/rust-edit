@@ -9,6 +9,7 @@ mod file_watch;
 mod format;
 mod fs_access;
 mod highlight_cache;
+mod idun;
 mod project_tree;
 mod spellcheck;
 mod symbol_c_family;
@@ -49,7 +50,10 @@ use crate::ui::popups;
 #[derive(Debug, PartialEq, Eq)]
 enum Startup {
     /// Open these paths. Empty means the untitled placeholder.
-    Run(Vec<String>),
+    Run {
+        files: Vec<String>,
+        idun: Option<bool>,
+    },
     /// Print `rust-edit <version>` and exit.
     Version,
 }
@@ -64,6 +68,7 @@ where
 {
     let mut files = Vec::new();
     let mut literal = false;
+    let mut idun = None;
     for arg in args {
         let arg = arg.as_ref();
         if literal {
@@ -73,10 +78,12 @@ where
         match arg {
             "--" => literal = true,
             "--version" | "-V" => return Startup::Version,
+            "--idun" => idun = Some(true),
+            "--no-idun" => idun = Some(false),
             other => files.push(other.to_string()),
         }
     }
-    Startup::Run(files)
+    Startup::Run { files, idun }
 }
 
 fn main() -> Result<()> {
@@ -85,7 +92,7 @@ fn main() -> Result<()> {
             println!("rust-edit {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        Startup::Run(files) => files,
+        Startup::Run { files, idun: _ } => files,
     };
 
     enable_raw_mode()?;
@@ -6029,7 +6036,10 @@ mod startup_tests {
     fn double_dash_keeps_a_version_looking_filename() {
         assert_eq!(
             startup_from_args(["--", "--version"]),
-            Startup::Run(vec!["--version".to_string()])
+            Startup::Run {
+                files: vec!["--version".to_string()],
+                idun: None,
+            }
         );
     }
 
@@ -6037,7 +6047,35 @@ mod startup_tests {
     fn ordinary_arguments_stay_filenames() {
         assert_eq!(
             startup_from_args(["src/main.rs", "-notes.txt"]),
-            Startup::Run(vec!["src/main.rs".to_string(), "-notes.txt".to_string()])
+            Startup::Run {
+                files: vec!["src/main.rs".to_string(), "-notes.txt".to_string()],
+                idun: None,
+            }
+        );
+    }
+
+    #[test]
+    fn idun_flags_are_not_filenames() {
+        assert_eq!(
+            startup_from_args(["--idun", "notes.txt"]),
+            Startup::Run {
+                files: vec!["notes.txt".into()],
+                idun: Some(true),
+            }
+        );
+        assert_eq!(
+            startup_from_args(["--no-idun"]),
+            Startup::Run {
+                files: vec![],
+                idun: Some(false),
+            }
+        );
+        assert_eq!(
+            startup_from_args(["--", "--idun"]),
+            Startup::Run {
+                files: vec!["--idun".into()],
+                idun: None,
+            }
         );
     }
 }

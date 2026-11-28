@@ -41,6 +41,9 @@ pub struct Config {
 
     /// Underline misspellings and offer dictionary suggestions. Default off.
     pub spellcheck: bool,
+
+    /// Idun C64 terminal mode: `"auto"`, `"on"`, or `"off"`. Default `"auto"`.
+    pub idun: String,
 }
 
 impl Default for Config {
@@ -55,6 +58,7 @@ impl Default for Config {
             recent_projects: Vec::new(),
             auto_reload_all: false,
             spellcheck: false,
+            idun: "auto".to_string(),
         }
     }
 }
@@ -399,6 +403,15 @@ mod tests {
         let s = toml::to_string(&cfg).unwrap();
         let back: Config = toml::from_str(&s).unwrap();
         assert!(back.auto_reload_all);
+    }
+
+    #[test]
+    fn missing_idun_key_defaults_to_auto() {
+        let cfg: Config = toml::from_str(
+            "tab_size = 4\ntheme = \"dark-red\"\nshow_line_numbers = true\nword_wrap = false\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.idun, "auto");
     }
 
     #[test]
