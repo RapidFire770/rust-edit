@@ -32,9 +32,111 @@ pub fn active(setting: Setting, term: Option<&str>, force_on: bool, force_off: b
     }
 }
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+pub struct Input {
+    pub held: Vec<u8>,
+}
+
+impl Input {
+    pub fn new() -> Self {
+        Self { held: Vec::new() }
+    }
+
+    pub fn flush(&mut self) -> Option<KeyEvent> {
+        if self.held == [0x1b] {
+            self.held.clear();
+            Some(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        } else {
+            None
+        }
+    }
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    fn map_byte(byte: u8) -> Option<KeyEvent> {
+        match byte {
+            0x08 => Some(Self::key(KeyCode::Backspace, KeyModifiers::NONE)),
+            0x7f => Some(Self::key(KeyCode::Delete, KeyModifiers::NONE)),
+            0x09 => Some(Self::key(KeyCode::Tab, KeyModifiers::NONE)),
+            0x0d => Some(Self::key(KeyCode::Enter, KeyModifiers::NONE)),
+            0x01..=0x1a => {
+                let ch = (byte - 1 + b'a') as char;
+                Some(Self::key(KeyCode::Char(ch), KeyModifiers::CONTROL))
+            }
+            0x20..=0x7e => Some(Self::key(KeyCode::Char(byte as char), KeyModifiers::NONE)),
+            _ => None,
+        }
+    }
+
+    fn arrow_code(prefix: u8, third: u8) -> Option<KeyCode> {
+        match (prefix, third.to_ascii_lowercase()) {
+            (b'[', b'a') | (b'O', b'a') => Some(KeyCode::Up),
+            (b'[', b'b') | (b'O', b'b') => Some(KeyCode::Down),
+            (b'[', b'c') | (b'O', b'c') => Some(KeyCode::Right),
+            (b'[', b'd') | (b'O', b'd') => Some(KeyCode::Left),
+            _ => None,
+        }
+    }
+
+    pub fn push(&mut self, byte: u8) -> Vec<KeyEvent> {
+        let mut out = Vec::new();
+
+        if self.held.len() == 2 {
+            let prefix = self.held[1];
+            self.held.clear();
+            if let Some(code) = Self::arrow_code(prefix, byte) {
+                out.push(Self::key(code, KeyModifiers::NONE));
+            }
+            return out;
+        }
+
+        if self.held == [0x1b] {
+            if byte == b'[' || byte == b'O' {
+                self.held.push(byte);
+                return out;
+            }
+            out.push(Self::key(KeyCode::Esc, KeyModifiers::NONE));
+            self.held.clear();
+            if byte == 0x1b {
+                self.held.push(0x1b);
+                return out;
+            }
+            if let Some(ev) = Self::map_byte(byte) {
+                out.push(ev);
+            }
+            return out;
+        }
+
+        if byte == 0x1b {
+            self.held.push(0x1b);
+            return out;
+        }
+
+        if let Some(ev) = Self::map_byte(byte) {
+            out.push(ev);
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{active, Setting};
+    use super::{active, Input, Setting};
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    fn codes(bytes: &[u8]) -> Vec<(KeyCode, KeyModifiers)> {
+        let mut input = Input::new();
+        let mut out = Vec::new();
+        for byte in bytes {
+            out.extend(input.push(*byte));
+        }
+        out.into_iter()
+            .map(|key| (key.code, key.modifiers))
+            .collect()
+    }
 
     #[test]
     fn auto_follows_term_vt100_only() {
@@ -59,5 +161,55 @@ mod tests {
         assert_eq!(Setting::parse("off"), Setting::Off);
         assert_eq!(Setting::parse("auto"), Setting::Auto);
         assert_eq!(Setting::parse("yes"), Setting::Auto);
+    }
+
+    #[test]
+    fn lowercase_and_uppercase_arrows() {
+        assert_eq!(
+            codes(b"\x1b[a\x1b[b\x1b[c\x1b[d\x1b[A\x1bOA"),
+            vec![
+                (KeyCode::Up, KeyModifiers::NONE),
+                (KeyCode::Down, KeyModifiers::NONE),
+                (KeyCode::Right, KeyModifiers::NONE),
+                (KeyCode::Left, KeyModifiers::NONE),
+                (KeyCode::Up, KeyModifiers::NONE),
+                (KeyCode::Up, KeyModifiers::NONE),
+            ]
+        );
+    }
+
+    #[test]
+    fn del_home_tab_and_ctrl_letters() {
+        assert_eq!(
+            codes(&[0x08, 0x7f, 0x09, 0x11, 0x13, 0x03]),
+            vec![
+                (KeyCode::Backspace, KeyModifiers::NONE),
+                (KeyCode::Delete, KeyModifiers::NONE),
+                (KeyCode::Tab, KeyModifiers::NONE),
+                (KeyCode::Char('q'), KeyModifiers::CONTROL),
+                (KeyCode::Char('s'), KeyModifiers::CONTROL),
+                (KeyCode::Char('c'), KeyModifiers::CONTROL),
+            ]
+        );
+    }
+
+    #[test]
+    fn lone_escape_flushes_and_a_following_letter_is_kept() {
+        let mut input = Input::new();
+        assert!(input.push(0x1b).is_empty());
+        let esc = input.flush().expect("lone esc");
+        assert_eq!(esc.code, KeyCode::Esc);
+        assert_eq!(
+            codes(b"\x1bz"),
+            vec![
+                (KeyCode::Esc, KeyModifiers::NONE),
+                (KeyCode::Char('z'), KeyModifiers::NONE),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_broken_csi_is_dropped() {
+        assert!(codes(b"\x1b[x").is_empty());
     }
 }
