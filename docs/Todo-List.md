@@ -26,34 +26,23 @@
 - [x] Add BASIC and Assembly as a supported programming language so projects in my ~/Documents/Programming/C64 can be opened and highlighted, commented, etc.
 - [ ] Possibly have it work on Mac and Windows as well.
 - [ ] Implement a compatibility mode for the Idun cartridge’s VT-100 80-column terminal for the C64.
-    How the Idun VT-100 terminal works:
-    The Idun cartridge ([github.com/idun-project/idun-cartridge](https://github.com/idun-project/idun-cartridge)) gives the Commodore a full VT-100 terminal into the Raspberry Pi’s Linux environment.
+    Design: `docs/superpowers/specs/2026-11-28-idun-compat-design.md`.
+    Plan: `docs/superpowers/plans/2026-11-28-idun-compat.md`.
+    The editor runs on the cartridge's Pi and the C64 is only the screen and keyboard. This targets the C64 software 80-column mode. The C128 VDC is out of this pass.
 
-    - On the C128 this uses the hardware VDC (proper 80-column display).
-    - On the C64 (or C128 in 64 mode) it uses a software 80-column mode (bitmap-based). It’s usable but slower, with limited colors/attributes and jump scrolling.
-    You can already run normal Linux tools (including vi) from the Commodore keyboard via this terminal. The default is typically 80×25 or 80×27.
+    Measured on the live cartridge (192.168.100.39, ssh `idun`, image default password) on 28 Nov 2026:
+    - Raspberry Pi Zero 2 W, Alpine Linux 3.24.4, aarch64, musl. 415 MB RAM. `gcompat` is installed and is not the build target. Rust on the Pi is `stable-aarch64-unknown-linux-musl` (rustc 1.100.1). Cross-compile on the workstation. Do not build on the Zero 2.
+    - The open Commodore session was `pts/2`: `TERM=vt100`, `LANG=C`, `LC_ALL=C`, 80 columns by 24 rows. `idunio` sets `TERM=vt100`. An SSH login from a PC does not. The `[vdc]` value of 27 lines in `idunrc.toml` is the C128 setting.
+    - A cyan window bar (`bash`, free memory, clock) sits above those 24 rows. The editor cannot draw in it.
+    - The shell has `ixon` and `isig` on, so Ctrl+S and Ctrl+C are eaten at the prompt. Crossterm raw mode clears both, so they reach the editor once it is running.
+    - `ls` color works: green text, blue directory names, black background. The built-in themes are RGB and this terminal ignores truecolor, so the mode needs ANSI foreground colors. `~` draws as a block on `CHRSET-STANDARD`. `^` is the unshifted `↑` key (the one next to RESTORE) and draws correctly. `{ } [ ] | \ _` and backtick survived a typed echo.
 
-    What a compatibility mode would need:
-    rust-edit is a full Ratatui + crossterm TUI that currently expects modern terminal features (mouse, true color, UTF-8, rich menus). For Idun you’d want a reduced mode that:
+    Confirmed from `cbm/cmd/tty.asm` and `cbm/sys/acecon.asm` in `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`:
+    - Cursor keys arrive as lowercase `ESC [ a/b/c/d`. Crossterm 0.29 only accepts uppercase and drops the lowercase sequence. The mode needs its own key reader.
+    - Shift+cursor is the other arrow direction. There is no Alt, no Ctrl+Shift, and no Ctrl+/. F1–F8 never reach Linux. Commodore+key is consumed by the terminal (`C=+Q` quits it, `C=+Z` pauses output). `←` is Esc. DEL is byte `0x08`. HOME is byte `0x7F`. STOP is Ctrl+C. Ctrl+I is Tab. Shift+CLR blanks the screen and sends nothing.
+    - Mouse, bracketed paste, and the alternate screen are ignored. Bytes above 127 are drawn as PETSCII graphics. The VT100 line-drawing charset is a no-op. Borders have to be `+ - |`.
 
-    Detects the environment
-    - TERM=vt100 (or similar)
-    - Terminal size around 80×25/27
-    - Optional explicit flag (--idun / --compat) or config setting
-    - Optionally check hostname (idunpi) or other Idun-specific signals
-
-    Simplifies the UI
-    - Switch to a monochrome or basic ANSI theme (you already have a monochrome theme and others). Disable truecolor.
-    - Completely disable mouse handling — the Commodore keyboard terminal almost certainly has none.
-    - Keep menus keyboard-navigable (arrow keys + Enter, or single-key mnemonics). Shorten labels if needed.
-    - Stick to ASCII or the VT-100 alternate character set for line drawing.
-
-    Adjusts keyboard handling
-    - Commodore keyboards have a different layout and limited modifier support.
-    - Provide a simplified shortcut set (more Ctrl-based, fewer Alt/function-key combos).
-    - Document the expected mappings once you test on real hardware.
-    
-    Tones down features
-    - Basic syntax highlighting only (or off).
-    - Simpler status bar / fewer panels.
-    - Minimize full redraws if the software 80-col mode on C64 feels laggy.
+    Hardware:
+    - C64 Ultimate: 192.168.100.193
+    - Idun cartridge: 192.168.100.39
+    - Cartridge source: `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`

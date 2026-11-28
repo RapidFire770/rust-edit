@@ -11,8 +11,6 @@
 # Project
 config/
 *.log
-docs/plans
-docs/superpowers
 dist/
 
 .worktrees/
