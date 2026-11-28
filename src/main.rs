@@ -869,6 +869,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 KeyCode::Char('h') if app.project_panel_focused() => {
                                     app.toggle_project_hidden();
                                 }
+                                _ if app.idun && idun_ctrl(app, key.code) => {}
                                 _ => {}
                             }
                             continue;
@@ -905,7 +906,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
 
                         if app.panel_focus.is_some()
                             && app.active_menu.is_none()
-                            && !panel_key_reaches_global(&key)
+                            && !panel_key_reaches_global(&key, app)
                         {
                             handle_panel_key(&key, app);
                             continue;
@@ -1087,6 +1088,9 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                             // cannot type into the buffer behind them.
                             _ if any_modal_open(app) => {}
                             KeyCode::Char(ch) => {
+                                if app.idun {
+                                    app.select_latched = false;
+                                }
                                 app.active_buffer_mut().insert_char(ch);
                             }
                             KeyCode::Enter => {
@@ -1100,15 +1104,18 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 app.active_buffer_mut().delete();
                             }
                             KeyCode::Left => {
-                                let extend = key.modifiers.contains(KeyModifiers::SHIFT);
+                                let extend = key.modifiers.contains(KeyModifiers::SHIFT)
+                                    || (app.idun && app.select_latched);
                                 app.active_buffer_mut().move_cursor(-1, extend);
                             }
                             KeyCode::Right => {
-                                let extend = key.modifiers.contains(KeyModifiers::SHIFT);
+                                let extend = key.modifiers.contains(KeyModifiers::SHIFT)
+                                    || (app.idun && app.select_latched);
                                 app.active_buffer_mut().move_cursor(1, extend);
                             }
                             KeyCode::Up => {
-                                let extend = key.modifiers.contains(KeyModifiers::SHIFT);
+                                let extend = key.modifiers.contains(KeyModifiers::SHIFT)
+                                    || (app.idun && app.select_latched);
                                 if app.config.word_wrap {
                                     if let Some(layout) = active_wrap_layout(app) {
                                         app.active_buffer_mut()
@@ -1121,7 +1128,8 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 }
                             }
                             KeyCode::Down => {
-                                let extend = key.modifiers.contains(KeyModifiers::SHIFT);
+                                let extend = key.modifiers.contains(KeyModifiers::SHIFT)
+                                    || (app.idun && app.select_latched);
                                 if app.config.word_wrap {
                                     if let Some(layout) = active_wrap_layout(app) {
                                         app.active_buffer_mut()
@@ -1134,38 +1142,24 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 }
                             }
                             KeyCode::Home => {
-                                let extend = key.modifiers.contains(KeyModifiers::SHIFT);
+                                let extend = key.modifiers.contains(KeyModifiers::SHIFT)
+                                    || (app.idun && app.select_latched);
                                 app.active_buffer_mut().move_home(extend);
                             }
                             KeyCode::End => {
-                                let extend = key.modifiers.contains(KeyModifiers::SHIFT);
+                                let extend = key.modifiers.contains(KeyModifiers::SHIFT)
+                                    || (app.idun && app.select_latched);
                                 app.active_buffer_mut().move_end(extend);
                             }
                             KeyCode::PageUp => {
-                                let extend = key.modifiers.contains(KeyModifiers::SHIFT);
-                                let visible = app.editor_visible_lines.get().max(1);
-                                if app.config.word_wrap {
-                                    if let Some(layout) = active_wrap_layout(app) {
-                                        app.active_buffer_mut()
-                                            .page_wrapped(&layout, false, visible, extend);
-                                    }
-                                } else {
-                                    app.active_buffer_mut().page_up(visible, extend);
-                                    app.active_buffer_mut().ensure_cursor_visible(visible);
-                                }
+                                let extend = key.modifiers.contains(KeyModifiers::SHIFT)
+                                    || (app.idun && app.select_latched);
+                                editor_page(app, false, extend);
                             }
                             KeyCode::PageDown => {
-                                let extend = key.modifiers.contains(KeyModifiers::SHIFT);
-                                let visible = app.editor_visible_lines.get().max(1);
-                                if app.config.word_wrap {
-                                    if let Some(layout) = active_wrap_layout(app) {
-                                        app.active_buffer_mut()
-                                            .page_wrapped(&layout, true, visible, extend);
-                                    }
-                                } else {
-                                    app.active_buffer_mut().page_down(visible, extend);
-                                    app.active_buffer_mut().ensure_cursor_visible(visible);
-                                }
+                                let extend = key.modifiers.contains(KeyModifiers::SHIFT)
+                                    || (app.idun && app.select_latched);
+                                editor_page(app, true, extend);
                             }
                             KeyCode::Tab => {
                                 let tab = app.config.tab_size;
@@ -1178,6 +1172,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                             KeyCode::Esc => {
                                 // Drop the range and the anchor. Clearing only the
                                 // range lets the next Shift-move revive the old span.
+                                app.select_latched = false;
                                 app.active_buffer_mut().clear_selection();
                             }
                             _ => {}
@@ -1607,6 +1602,47 @@ fn active_wrap_layout(app: &App) -> Option<crate::wrap::WrapLayout> {
         buf.visible_width.max(1),
         app.config.tab_size,
     ))
+}
+
+fn editor_page(app: &mut App, down: bool, extend: bool) {
+    let visible = app.editor_visible_lines.get().max(1);
+    if app.config.word_wrap {
+        if let Some(layout) = active_wrap_layout(app) {
+            app.active_buffer_mut()
+                .page_wrapped(&layout, down, visible, extend);
+        }
+    } else {
+        if down {
+            app.active_buffer_mut().page_down(visible, extend);
+        } else {
+            app.active_buffer_mut().page_up(visible, extend);
+        }
+        app.active_buffer_mut().ensure_cursor_visible(visible);
+    }
+}
+
+/// Commodore-style Ctrl chords when `app.idun` is on. Returns true when handled.
+fn idun_ctrl(app: &mut App, code: KeyCode) -> bool {
+    use idun::Chord;
+    let Some(ch) = idun::chord(code, KeyModifiers::CONTROL) else {
+        return false;
+    };
+    match ch {
+        Chord::Menu => app.open_menu("File"),
+        Chord::Help => app.open_help(),
+        Chord::Comment => app.toggle_line_comment(),
+        Chord::LatchSelect => app.select_latched = !app.select_latched,
+        Chord::Dedent => {
+            let tab = app.config.tab_size;
+            app.active_buffer_mut().dedent(tab);
+        }
+        Chord::LineStart => app.active_buffer_mut().move_home(false),
+        Chord::LineEnd => app.active_buffer_mut().move_end(false),
+        Chord::PageUp => editor_page(app, false, false),
+        Chord::PageDown => editor_page(app, true, false),
+        Chord::Redraw => app.redraw_all = true,
+    }
+    true
 }
 
 fn handle_reload_click(x: usize, y: usize, app: &mut App) {
@@ -3536,8 +3572,18 @@ fn handle_menu_action(app: &mut App) {
     }
 }
 
-fn panel_key_reaches_global(key: &crossterm::event::KeyEvent) -> bool {
-    key.modifiers.contains(KeyModifiers::ALT) || matches!(key.code, KeyCode::F(1) | KeyCode::F(7))
+fn panel_key_reaches_global(key: &crossterm::event::KeyEvent, app: &App) -> bool {
+    if key.modifiers.contains(KeyModifiers::ALT)
+        || matches!(key.code, KeyCode::F(1) | KeyCode::F(7))
+    {
+        return true;
+    }
+    app.idun
+        && key.modifiers == KeyModifiers::CONTROL
+        && matches!(
+            key.code,
+            KeyCode::Char('g') | KeyCode::Char('q') | KeyCode::Char('l')
+        )
 }
 
 /// Alt+Left / Alt+Right focus the open list on that side.
@@ -6228,7 +6274,8 @@ mod startup_tests {
 
 #[cfg(test)]
 mod idun_app_tests {
-    use super::App;
+    use super::{idun_ctrl, App};
+    use crossterm::event::KeyCode;
 
     #[test]
     fn idun_app_wraps_and_uses_the_ansi_theme_without_saving() {
@@ -6238,6 +6285,27 @@ mod idun_app_tests {
         assert_eq!(app.theme.name, "idun");
         assert!(!app.select_latched);
         assert!(!app.redraw_all);
+    }
+
+    #[test]
+    fn idun_ctrl_l_requests_a_full_redraw() {
+        let mut app = App::new(&[], true);
+        assert!(idun_ctrl(&mut app, KeyCode::Char('l')));
+        assert!(app.redraw_all);
+        assert!(!idun_ctrl(&mut app, KeyCode::Char('q')));
+    }
+
+    #[test]
+    fn idun_latch_extends_the_next_arrow() {
+        let mut app = App::new(&[], true);
+        app.active_buffer_mut().insert_char('a');
+        app.active_buffer_mut().insert_char('b');
+        app.active_buffer_mut().move_home(false);
+        assert!(idun_ctrl(&mut app, KeyCode::Char('b')));
+        assert!(app.select_latched);
+        let extend = app.idun && app.select_latched;
+        app.active_buffer_mut().move_cursor(1, extend);
+        assert!(app.active_buffer().selection.is_some());
     }
 }
 
