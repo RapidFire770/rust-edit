@@ -381,6 +381,194 @@ fn batch_needs_redraw(
     events.iter().any(|e| !event_is_idle_mouse_move(e))
 }
 
+fn app_term_area(app: &App) -> ratatui::layout::Rect {
+    let w = app.frame_width.get().max(1);
+    let h = app.frame_height.get().max(1);
+    ratatui::layout::Rect::new(0, 0, w, h)
+}
+
+fn idun_button_mark(x_start: u16, labels: &[&str], selected: usize, row_y: u16) -> (u16, u16) {
+    let ranges = crate::ui::button::ButtonRow::button_x_ranges(x_start, labels);
+    let idx = selected.min(ranges.len().saturating_sub(1));
+    (ranges[idx].0.saturating_sub(1), row_y)
+}
+
+fn idun_corner_cursor(area: ratatui::layout::Rect) -> (u16, u16) {
+    (0, area.height.saturating_sub(1))
+}
+
+/// Idun: park the hardware cursor on the focused control instead of the editor caret.
+fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
+    if !app.idun {
+        return None;
+    }
+    let area = app_term_area(app);
+
+    if let Some(focus) = app.popup_focus() {
+        use crate::app::PopupFocus;
+        return Some(match focus {
+            PopupFocus::FileDialog => {
+                let popup = popups::file_dialog::file_dialog_rect(area, true);
+                let labels = popups::file_dialog::button_labels(app.file_dialog_is_save);
+                idun_button_mark(
+                    popup.x + 1,
+                    &labels,
+                    app.file_dialog_selected,
+                    popups::file_dialog::file_dialog_button_row(popup),
+                )
+            }
+            PopupFocus::Reload => {
+                let popup = popups::reload::reload_rect(area, &app.reload_message, true);
+                let labels = popups::reload::button_labels();
+                idun_button_mark(
+                    popup.x + 1,
+                    &labels,
+                    app.reload_selected,
+                    popups::reload::button_row_y(popup),
+                )
+            }
+            PopupFocus::Confirm => {
+                let msg = app.confirm_message.clone();
+                let popup = popups::confirm::confirm_rect(area, &msg, true);
+                let labels = ["[ Y ] Confirm", "[ N ] Cancel"];
+                idun_button_mark(
+                    popup.x + 1,
+                    &labels,
+                    app.confirm_selected,
+                    popups::confirm::confirm_button_row(popup),
+                )
+            }
+            PopupFocus::FileBrowser => {
+                let popup = popups::file_browser::file_browser_rect(area, true);
+                if app.browser_button_selected < popups::file_browser::FOCUS_LIST {
+                    let labels = app.browser_footer_labels();
+                    idun_button_mark(
+                        popup.x + 1,
+                        &labels,
+                        app.browser_button_selected,
+                        popups::file_browser::footer_button_row(popup),
+                    )
+                } else {
+                    let reserve = app.browser_origin_is_save;
+                    let (list_start, list_end) = popups::file_browser::list_area(popup, reserve);
+                    let body_h = list_end.saturating_sub(list_start).max(1);
+                    let scroll = popups::file_browser::compute_scroll(app.browser_selected, body_h)
+                        .min(app.browser_entries.len().saturating_sub(1));
+                    let rel = app.browser_selected.saturating_sub(scroll);
+                    (popup.x + 1, list_start as u16 + rel as u16)
+                }
+            }
+            PopupFocus::ProjectFolder => {
+                let popup = popups::file_browser::file_browser_rect(area, true);
+                let state = app.project_picker.as_ref().expect("project picker open");
+                if state.button < popups::project_folder::footer_labels(state.mode).len() {
+                    let labels = popups::project_folder::footer_labels(state.mode);
+                    idun_button_mark(
+                        popup.x + 1,
+                        labels,
+                        state.button,
+                        popups::file_browser::footer_button_row(popup),
+                    )
+                } else {
+                    let (list_start, list_end) = popups::file_browser::list_area(popup, false);
+                    let body_h = list_end.saturating_sub(list_start).max(1);
+                    let scroll = popups::file_browser::compute_scroll(state.selected, body_h)
+                        .min(state.entries.len().saturating_sub(1));
+                    let rel = state.selected.saturating_sub(scroll);
+                    (popup.x + 1, list_start as u16 + rel as u16)
+                }
+            }
+            PopupFocus::Configure => {
+                let popup = popups::configure::configure_rect(area, true);
+                let rows = popups::configure::row_ys(popup);
+                let idx = app.configure_selected.min(popups::configure::ROW_COUNT - 1);
+                (popup.x + 1, rows[idx])
+            }
+            PopupFocus::Spelling => {
+                let state = app.spelling.as_ref().expect("spelling open");
+                let popup = popups::spelling::spelling_rect(area, &state.suggestions, true);
+                if state.focus == popups::spelling::SpellingFocus::Buttons {
+                    let labels = popups::spelling::footer_labels();
+                    idun_button_mark(
+                        popup.x + 1,
+                        &labels,
+                        state.button,
+                        popups::spelling::footer_y(popup, state.suggestions.len()),
+                    )
+                } else {
+                    let rows = popups::spelling::suggestion_ys(popup, state.suggestions.len());
+                    let idx = state.selected.min(rows.len().saturating_sub(1));
+                    (popup.x + 1, rows[idx])
+                }
+            }
+            PopupFocus::Dictionary => {
+                let state = app.dictionary.as_ref().expect("dictionary open");
+                let popup = popups::dictionary::dictionary_rect(area, true);
+                if let Some(editor) = &state.editor {
+                    let editor_popup = popups::dictionary::editor_rect(area, true);
+                    if editor.focus == popups::dictionary::EditorFocus::Buttons {
+                        let labels = popups::dictionary::editor_labels();
+                        idun_button_mark(
+                            editor_popup.x + 1,
+                            &labels,
+                            editor.button,
+                            popups::dictionary::editor_button_y(editor_popup),
+                        )
+                    } else {
+                        let field = popups::dictionary::editor_field_rect(editor_popup);
+                        let width = field.width as usize;
+                        let scroll =
+                            crate::ui::text_field::field_scroll(editor.caret, width.max(1));
+                        let col = editor.caret.saturating_sub(scroll);
+                        (field.x + col as u16, field.y)
+                    }
+                } else if state.focus == popups::dictionary::DictionaryFocus::Buttons {
+                    let labels = popups::dictionary::footer_labels();
+                    idun_button_mark(
+                        popup.x + 1,
+                        &labels,
+                        state.button,
+                        popups::dictionary::footer_y(popup),
+                    )
+                } else {
+                    let viewport = popups::dictionary::list_viewport(popup);
+                    let scroll = state.scroll.min(state.words.len().saturating_sub(viewport));
+                    let rel = state.selected.saturating_sub(scroll);
+                    (popup.x + 1, popup.y + 1 + rel as u16)
+                }
+            }
+            PopupFocus::Help | PopupFocus::WordCount | PopupFocus::Themes => {
+                idun_corner_cursor(area)
+            }
+        });
+    }
+
+    if app.active_menu.is_some() {
+        let menu = app.active_menu.as_deref().unwrap();
+        let dropdown = crate::ui::header::dropdown_rect(area, menu, true);
+        let x = dropdown.x + 1;
+        let y = dropdown.y + 1 + app.menu_selected as u16;
+        let x = x.min(dropdown.x.saturating_add(dropdown.width.saturating_sub(1)));
+        let y = y.min(dropdown.y.saturating_add(dropdown.height.saturating_sub(1)));
+        return Some((x, y));
+    }
+
+    if let Some((side, kind)) = idun_open_panel(app) {
+        let geom = crate::ui::side_panel::panel_geom(area, side);
+        let nav = match kind {
+            crate::ui::side_panel::PanelKind::Functions => app.function_nav,
+            crate::ui::side_panel::PanelKind::Variables => app.variable_nav,
+            crate::ui::side_panel::PanelKind::Project => app.project_nav,
+        };
+        let rel = nav.selected.saturating_sub(nav.scroll);
+        let y = geom.list.y.saturating_add(rel as u16);
+        let x = geom.list.x.saturating_add(1);
+        return Some((x, y));
+    }
+
+    None
+}
+
 /// Compute the screen position of the cursor, or None if it's not in view.
 /// Returns (x, y) in terminal coordinates.
 fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
@@ -605,7 +793,10 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
         // position, including on whitespace, spaces, and end-of-line. Hide it for popups/modals.
         // The cursor blinks in software: only show it when the blink phase is "on".
         let cursor_pos = compute_cursor_position(app);
-        if let Some((x, y)) = cursor_pos {
+        if let Some((x, y)) = idun_focus_cursor(app) {
+            terminal.set_cursor_position((x, y)).ok();
+            terminal.show_cursor().ok();
+        } else if let Some((x, y)) = cursor_pos {
             if cursor_blink_on {
                 terminal.set_cursor_position((x, y)).ok();
                 terminal.show_cursor().ok();
@@ -627,7 +818,8 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                 app.scrollbar_drag_active = false;
                 app.hscrollbar_drag_active = false;
             }
-            let cursor_should_blink = compute_cursor_position(app).is_some();
+            let cursor_should_blink =
+                idun_focus_cursor(app).is_none() && compute_cursor_position(app).is_some();
             if blink_is_due(last_blink, BLINK_INTERVAL, cursor_should_blink) {
                 cursor_blink_on = !cursor_blink_on;
                 last_blink = Instant::now();
@@ -3883,6 +4075,8 @@ fn idun_open_panel(
 
 fn ui(f: &mut Frame, app: &mut App) {
     let area = f.area();
+    app.frame_width.set(area.width);
+    app.frame_height.set(area.height);
     if app.idun && !idun_popup_open(app) {
         if let Some((side, kind)) = idun_open_panel(app) {
             app.panel_focus = Some(side);
@@ -6558,7 +6752,7 @@ mod startup_tests {
 
 #[cfg(test)]
 mod idun_app_tests {
-    use super::{compute_cursor_position, idun_ctrl, App};
+    use super::{compute_cursor_position, idun_ctrl, idun_focus_cursor, App};
     use crossterm::event::KeyCode;
 
     #[test]
@@ -6609,6 +6803,52 @@ mod idun_app_tests {
         assert!(app.left_panel.is_none());
         assert!(app.panel_focus.is_none());
         assert_eq!(app.active_menu.as_deref(), Some("File"));
+    }
+
+    #[test]
+    fn idun_menu_cursor_sits_on_the_mark() {
+        let mut app = App::new(&[], true);
+        app.frame_width.set(80);
+        app.frame_height.set(24);
+        app.active_menu = Some("File".into());
+        app.menu_selected = 1;
+        let (x, y) = idun_focus_cursor(&app).unwrap();
+        let rect = crate::ui::header::dropdown_rect(
+            ratatui::layout::Rect::new(0, 0, 80, 24),
+            "File",
+            true,
+        );
+        assert_eq!(x, rect.x + 1);
+        assert_eq!(y, rect.y + 1 + 1);
+    }
+
+    #[test]
+    fn idun_file_dialog_cursor_sits_on_the_mark() {
+        let mut app = App::new(&[], true);
+        app.frame_width.set(80);
+        app.frame_height.set(24);
+        app.show_file_dialog(false);
+        app.file_dialog_selected = 1;
+        let (x, y) = idun_focus_cursor(&app).unwrap();
+        let term_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let popup = crate::ui::popups::file_dialog::file_dialog_rect(term_area, true);
+        let labels = crate::ui::popups::file_dialog::button_labels(false);
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
+        assert_eq!(x, ranges[1].0 - 1);
+        assert_eq!(
+            y,
+            crate::ui::popups::file_dialog::file_dialog_button_row(popup)
+        );
+    }
+
+    #[test]
+    fn idun_help_cursor_sits_in_the_corner() {
+        let mut app = App::new(&[], true);
+        app.frame_width.set(80);
+        app.frame_height.set(24);
+        app.open_help();
+        let (x, y) = idun_focus_cursor(&app).unwrap();
+        assert_eq!((x, y), (0, 23));
     }
 
     #[test]

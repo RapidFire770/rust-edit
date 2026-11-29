@@ -206,6 +206,10 @@ pub struct App {
     /// Last known header row width (columns). Used when scrolling the tab strip
     /// outside of `ui()` (e.g. click/wheel handlers).
     pub header_width: std::cell::Cell<usize>,
+    /// Last frame width from `ui()`. Idun cursor geometry rebuilds popups from this.
+    pub frame_width: std::cell::Cell<u16>,
+    /// Last frame height from `ui()`.
+    pub frame_height: std::cell::Cell<u16>,
     /// Parse-state checkpoint cache for the active buffer. `refresh_highlight_cache`
     /// ensures an overscanned window; the editor reads spans via `line_spans`.
     pub highlight_cache: crate::highlight_cache::HighlightCache,
@@ -434,6 +438,8 @@ impl App {
             editor_hscrollbar_visible: std::cell::Cell::new(false),
             tab_scroll: 0,
             header_width: std::cell::Cell::new(0),
+            frame_width: std::cell::Cell::new(0),
+            frame_height: std::cell::Cell::new(0),
             highlight_cache: crate::highlight_cache::HighlightCache::new(),
             spell_engine: None,
             spell_cache: crate::spellcheck::SpellCache::default(),
