@@ -10,7 +10,7 @@
 - [x] The buttons in the open project folder popup do not highlight when the mouse is over them as it does in our other popup windows.
 - [x] Clicking the [x] on a Recent row in the open project folder popup removes the keyboard-selected row instead of the row that was clicked.
 - [x] The text cursor does not appear in many of the popup text entry fields making it hard to tell if the text field is selected and able to be typed into.
-- [ ] The Open project folder popup does not allow the arrow/cursor keys to move between the Browser, Clear, Up, Use Folder, Hidden. Recent and Cancel buttons when they are in focus for both the regular and Idun cartridge compat modes.
+- [x] The Open project folder popup does not allow the arrow/cursor keys to move between the Browser, Clear, Up, Use Folder, Hidden. Recent and Cancel buttons when they are in focus for both the regular and Idun cartridge compat modes.
  
 ### Major:
 

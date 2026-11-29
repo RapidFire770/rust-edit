@@ -837,6 +837,23 @@ impl App {
         };
         let mode = state.mode;
         let on_list = state.button == FOCUS_LIST;
+        let button_count = footer_labels(mode).len();
+        let on_button = state.button < button_count;
+        if on_button {
+            let delta = match code {
+                KeyCode::Left | KeyCode::Up | KeyCode::Char('k') => Some(-1),
+                KeyCode::Right | KeyCode::Down | KeyCode::Char('j') => Some(1),
+                _ => None,
+            };
+            if let Some(delta) = delta {
+                if let Some(state) = self.project_picker.as_mut() {
+                    let len = button_count as i32;
+                    state.button = (state.button as i32 + delta).rem_euclid(len) as usize;
+                    state.row_hover = None;
+                }
+                return;
+            }
+        }
         match code {
             KeyCode::Esc => self.project_picker_cancel(),
             KeyCode::Up | KeyCode::Char('k') => self.project_picker_move(-1),
@@ -851,6 +868,19 @@ impl App {
                     } else {
                         state.button += 1;
                     }
+                    state.row_hover = None;
+                }
+            }
+            KeyCode::BackTab => {
+                if let Some(state) = self.project_picker.as_mut() {
+                    state.button = if state.button == FOCUS_LIST {
+                        button_count.saturating_sub(1)
+                    } else if state.button == 0 {
+                        FOCUS_LIST
+                    } else {
+                        state.button - 1
+                    };
+                    state.row_hover = None;
                 }
             }
             KeyCode::Enter => {
@@ -4522,6 +4552,111 @@ mod tests {
         let _ = fs::remove_dir_all(&first);
         let _ = fs::remove_dir_all(&second);
         let _ = fs::remove_dir_all(&third);
+    }
+
+    #[test]
+    fn project_picker_arrows_move_recent_footer_buttons() {
+        use crate::ui::popups::project_folder::FOCUS_LIST;
+        use crossterm::event::KeyCode;
+        let root = project_dir("projbtns");
+        let other = project_dir("projbtns2");
+        for idun in [false, true] {
+            let mut app = App::new(&[], false);
+            app.idun = idun;
+            app.config.recent_projects.clear();
+            app.config.record_recent_project(&root);
+            app.config.record_recent_project(&other);
+            app.show_project_picker();
+            assert_eq!(app.project_picker.as_ref().unwrap().button, FOCUS_LIST);
+            let selected = app.project_picker.as_ref().unwrap().selected;
+            app.project_picker_key(KeyCode::Down);
+            {
+                let state = app.project_picker.as_ref().unwrap();
+                assert_eq!(state.button, FOCUS_LIST);
+                assert_ne!(state.selected, selected);
+            }
+            app.project_picker_key(KeyCode::Tab);
+            assert_eq!(app.project_picker.as_ref().unwrap().button, 0);
+            let selected = app.project_picker.as_ref().unwrap().selected;
+            // Recent labels: 0 Browse, 1 Clear, 2 Cancel.
+            for (key, expect) in [
+                (KeyCode::Right, 1usize),
+                (KeyCode::Right, 2),
+                (KeyCode::Right, 0),
+                (KeyCode::Left, 2),
+                (KeyCode::Up, 1),
+                (KeyCode::Down, 2),
+                (KeyCode::Char('k'), 1),
+                (KeyCode::Char('j'), 2),
+            ] {
+                app.project_picker_key(key);
+                let state = app.project_picker.as_ref().unwrap();
+                assert_eq!(state.button, expect, "{key:?} idun={idun}");
+                assert_eq!(state.selected, selected, "list row stays put");
+            }
+            app.project_picker_key(KeyCode::BackTab);
+            assert_eq!(app.project_picker.as_ref().unwrap().button, 1);
+            app.project_picker_key(KeyCode::BackTab);
+            assert_eq!(app.project_picker.as_ref().unwrap().button, 0);
+            app.project_picker_key(KeyCode::BackTab);
+            assert_eq!(app.project_picker.as_ref().unwrap().button, FOCUS_LIST);
+            app.project_picker_key(KeyCode::BackTab);
+            assert_eq!(app.project_picker.as_ref().unwrap().button, 2);
+        }
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn project_picker_browse_button_arrows_do_not_go_up() {
+        use crate::ui::popups::project_folder::{PickerMode, FOCUS_LIST};
+        use crossterm::event::KeyCode;
+        let root = project_dir("projbtnup");
+        fs::create_dir_all(root.join("src")).unwrap();
+        for idun in [false, true] {
+            let mut app = App::new(&[], false);
+            app.idun = idun;
+            app.header_width.set(100);
+            app.open_project_at(&root).unwrap();
+            app.show_project_picker();
+            app.project_picker_key(KeyCode::Tab);
+            app.project_picker_key(KeyCode::Enter);
+            assert_eq!(
+                app.project_picker.as_ref().unwrap().mode,
+                PickerMode::Browse
+            );
+            assert_eq!(app.project_picker.as_ref().unwrap().button, FOCUS_LIST);
+            let cwd = app.project_picker.as_ref().unwrap().cwd.clone();
+            app.project_picker_key(KeyCode::Left);
+            assert_eq!(
+                app.project_picker.as_ref().unwrap().cwd,
+                cwd.parent().unwrap()
+            );
+            assert_eq!(app.project_picker.as_ref().unwrap().button, FOCUS_LIST);
+            app.project_picker_key(KeyCode::Tab);
+            let parked = app.project_picker.as_ref().unwrap().cwd.clone();
+            assert_eq!(app.project_picker.as_ref().unwrap().button, 0);
+            // Browse labels: 0 Up, 1 Use folder, 2 Hidden, 3 Recent, 4 Cancel.
+            app.project_picker_key(KeyCode::Left);
+            {
+                let state = app.project_picker.as_ref().unwrap();
+                assert_eq!(state.cwd, parked, "Left on a button stays in the directory");
+                assert_eq!(state.button, 4);
+            }
+            app.project_picker_key(KeyCode::Right);
+            assert_eq!(app.project_picker.as_ref().unwrap().button, 0);
+            app.project_picker_key(KeyCode::Down);
+            assert_eq!(app.project_picker.as_ref().unwrap().button, 1);
+            app.project_picker_key(KeyCode::Up);
+            assert_eq!(app.project_picker.as_ref().unwrap().button, 0);
+            app.project_picker_key(KeyCode::Char('h'));
+            {
+                let state = app.project_picker.as_ref().unwrap();
+                assert_eq!(state.cwd, parked.parent().unwrap());
+                assert_eq!(state.button, 0);
+            }
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
