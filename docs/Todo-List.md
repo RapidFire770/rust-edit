@@ -10,7 +10,8 @@
 - [x] The buttons in the open project folder popup do not highlight when the mouse is over them as it does in our other popup windows.
 - [x] Clicking the [x] on a Recent row in the open project folder popup removes the keyboard-selected row instead of the row that was clicked.
 - [x] The text cursor does not appear in many of the popup text entry fields making it hard to tell if the text field is selected and able to be typed into.
-
+- [ ] The Open project folder popup does not allow the arrow/cursor keys to move between the Browser, Clear, Up, Use Folder, Hidden. Recent and Cancel buttons when they are in focus for both the regular and Idun cartridge compat modes.
+ 
 ### Major:
 
 - [ ] None
@@ -24,8 +25,7 @@
 - [x] Add an edit menu option to the top bar between file and tools. It should have options for undo, redo, cut, copy, paste, select all.
 - [x] Make side panels re-sizable with a keyboard shortcut when in focus. Also add a keyboard shortcut to close them when they are in focus.
 - [x] Add BASIC and Assembly as a supported programming language so projects in my ~/Documents/Programming/C64 can be opened and highlighted, commented, etc.
-- [ ] Possibly have it work on Mac and Windows as well.
-- [ ] Implement a compatibility mode for the Idun cartridge’s VT-100 80-column terminal for the C64.
+- [x] Implement a compatibility mode for the Idun cartridge’s VT-100 80-column terminal for the C64.
     Design: `docs/superpowers/specs/2026-11-28-idun-compat-design.md`.
     Plan: `docs/superpowers/plans/2026-11-28-idun-compat.md`.
     The editor runs on the cartridge's Pi and the C64 is only the screen and keyboard. This targets the C64 software 80-column mode. The C128 VDC is out of this pass.
@@ -46,3 +46,5 @@
     - C64 Ultimate: 192.168.100.193
     - Idun cartridge: 192.168.100.39
     - Cartridge source: `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`
+- [ ] Implement a stripped down theming option for the Idun compat mode
+- [ ] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.
