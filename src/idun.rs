@@ -165,7 +165,7 @@ impl Input {
 
 use std::io::{self, Write};
 
-use crossterm::cursor::{Hide, MoveTo, Show};
+use crossterm::cursor::{MoveTo, Show};
 use crossterm::style::Print;
 use crossterm::terminal::{self, Clear};
 use crossterm::{execute, queue};
@@ -228,17 +228,21 @@ where
 }
 
 /// Idun terminal backend: classic SGR foreground only, no 256/truecolor.
-#[derive(Debug, Default, Clone, Eq, PartialEq, Hash)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct AnsiBackend<W: Write> {
     writer: W,
+    cursor: Position,
 }
 
 impl<W> AnsiBackend<W>
 where
     W: Write,
 {
-    pub const fn new(writer: W) -> Self {
-        Self { writer }
+    pub fn new(writer: W) -> Self {
+        Self {
+            writer,
+            cursor: Position { x: 0, y: 0 },
+        }
     }
 }
 
@@ -269,7 +273,7 @@ where
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        execute!(self.writer, Hide)
+        Ok(())
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
@@ -277,14 +281,13 @@ where
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
-        crossterm::cursor::position()
-            .map(|(x, y)| Position { x, y })
-            .map_err(io::Error::other)
+        Ok(self.cursor)
     }
 
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
-        let Position { x, y } = position.into();
-        execute!(self.writer, MoveTo(x, y))
+        let position = position.into();
+        self.cursor = position;
+        execute!(self.writer, MoveTo(position.x, position.y))
     }
 
     fn clear(&mut self) -> io::Result<()> {
@@ -439,6 +442,34 @@ mod tests {
     #[test]
     fn a_broken_csi_is_dropped() {
         assert!(codes(b"\x1b[x").is_empty());
+    }
+
+    #[test]
+    fn ansi_backend_tracks_set_cursor_position() {
+        use ratatui::backend::Backend;
+        use ratatui::layout::Position;
+        let mut buf = Vec::new();
+        let mut backend = super::AnsiBackend::new(&mut buf);
+        assert_eq!(
+            backend.get_cursor_position().unwrap(),
+            Position { x: 0, y: 0 }
+        );
+        backend
+            .set_cursor_position(Position { x: 5, y: 3 })
+            .unwrap();
+        assert_eq!(
+            backend.get_cursor_position().unwrap(),
+            Position { x: 5, y: 3 }
+        );
+    }
+
+    #[test]
+    fn ansi_backend_hide_cursor_writes_nothing() {
+        use ratatui::backend::Backend;
+        let mut buf = Vec::new();
+        let mut backend = super::AnsiBackend::new(&mut buf);
+        backend.hide_cursor().unwrap();
+        assert!(buf.is_empty());
     }
 
     #[test]
