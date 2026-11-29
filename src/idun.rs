@@ -163,6 +163,180 @@ impl Input {
     }
 }
 
+use std::io::{self, Write};
+
+use crossterm::cursor::{Hide, MoveTo, Show};
+use crossterm::style::Print;
+use crossterm::terminal::{self, Clear};
+use crossterm::{execute, queue};
+use ratatui::backend::{Backend, ClearType, WindowSize};
+use ratatui::buffer::Cell;
+use ratatui::layout::{Position, Size};
+use ratatui::style::Color;
+
+pub fn classic_fg(color: Color) -> &'static str {
+    match color {
+        Color::Reset => "39",
+        Color::Black => "30",
+        Color::Red => "31",
+        Color::Green => "32",
+        Color::Yellow => "33",
+        Color::Blue => "34",
+        Color::Magenta => "35",
+        Color::Cyan => "36",
+        Color::Gray => "37",
+        Color::DarkGray => "90",
+        Color::LightRed => "91",
+        Color::LightGreen => "92",
+        Color::LightYellow => "93",
+        Color::LightBlue => "94",
+        Color::LightMagenta => "95",
+        Color::LightCyan => "96",
+        Color::White => "97",
+        Color::Rgb(_, _, _) | Color::Indexed(_) => "32",
+    }
+}
+
+pub fn write_cells<'a, W, I>(writer: &mut W, cells: I) -> io::Result<()>
+where
+    W: Write,
+    I: IntoIterator<Item = (u16, u16, &'a Cell)>,
+{
+    let mut fg = "";
+    let mut bold = false;
+    let mut last: Option<(u16, u16)> = None;
+    for (x, y, cell) in cells {
+        let continuous = matches!(last, Some((px, py)) if y == py && x == px + 1);
+        if !continuous {
+            write!(writer, "\u{1b}[{};{}H", y + 1, x + 1)?;
+        }
+        last = Some((x, y));
+        let next_bold = cell.modifier.contains(ratatui::style::Modifier::BOLD);
+        if next_bold != bold {
+            writer.write_all(if next_bold { b"\x1b[1m" } else { b"\x1b[22m" })?;
+            bold = next_bold;
+        }
+        let next_fg = classic_fg(cell.fg);
+        if next_fg != fg {
+            write!(writer, "\u{1b}[{next_fg}m")?;
+            fg = next_fg;
+        }
+        writer.write_all(cell.symbol().as_bytes())?;
+    }
+    writer.write_all(b"\x1b[0m")?;
+    Ok(())
+}
+
+/// Idun terminal backend: classic SGR foreground only, no 256/truecolor.
+#[derive(Debug, Default, Clone, Eq, PartialEq, Hash)]
+pub struct AnsiBackend<W: Write> {
+    writer: W,
+}
+
+impl<W> AnsiBackend<W>
+where
+    W: Write,
+{
+    pub const fn new(writer: W) -> Self {
+        Self { writer }
+    }
+}
+
+impl<W> Write for AnsiBackend<W>
+where
+    W: Write,
+{
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.writer.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+impl<W> Backend for AnsiBackend<W>
+where
+    W: Write,
+{
+    type Error = io::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a Cell)>,
+    {
+        write_cells(&mut self.writer, content)
+    }
+
+    fn hide_cursor(&mut self) -> io::Result<()> {
+        execute!(self.writer, Hide)
+    }
+
+    fn show_cursor(&mut self) -> io::Result<()> {
+        execute!(self.writer, Show)
+    }
+
+    fn get_cursor_position(&mut self) -> io::Result<Position> {
+        crossterm::cursor::position()
+            .map(|(x, y)| Position { x, y })
+            .map_err(io::Error::other)
+    }
+
+    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+        let Position { x, y } = position.into();
+        execute!(self.writer, MoveTo(x, y))
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.clear_region(ClearType::All)
+    }
+
+    fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
+        execute!(
+            self.writer,
+            Clear(match clear_type {
+                ClearType::All => terminal::ClearType::All,
+                ClearType::AfterCursor => terminal::ClearType::FromCursorDown,
+                ClearType::BeforeCursor => terminal::ClearType::FromCursorUp,
+                ClearType::CurrentLine => terminal::ClearType::CurrentLine,
+                ClearType::UntilNewLine => terminal::ClearType::UntilNewLine,
+            })
+        )
+    }
+
+    fn append_lines(&mut self, n: u16) -> io::Result<()> {
+        for _ in 0..n {
+            queue!(self.writer, Print("\n"))?;
+        }
+        self.writer.flush()
+    }
+
+    fn size(&self) -> io::Result<Size> {
+        let (width, height) = terminal::size()?;
+        Ok(Size { width, height })
+    }
+
+    fn window_size(&mut self) -> io::Result<WindowSize> {
+        let terminal::WindowSize {
+            columns,
+            rows,
+            width,
+            height,
+        } = terminal::window_size()?;
+        Ok(WindowSize {
+            columns_rows: Size {
+                width: columns,
+                height: rows,
+            },
+            pixels: Size { width, height },
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{active, chord, Input, Setting, ASCII_BORDER};
@@ -265,6 +439,38 @@ mod tests {
     #[test]
     fn a_broken_csi_is_dropped() {
         assert!(codes(b"\x1b[x").is_empty());
+    }
+
+    #[test]
+    fn classic_fg_is_the_spec_indexes() {
+        use ratatui::style::Color;
+        assert_eq!(super::classic_fg(Color::Green), "32");
+        assert_eq!(super::classic_fg(Color::LightGreen), "92");
+        assert_eq!(super::classic_fg(Color::Cyan), "36");
+        assert_eq!(super::classic_fg(Color::Blue), "34");
+        assert_eq!(super::classic_fg(Color::White), "97");
+        assert_eq!(super::classic_fg(Color::LightRed), "91");
+        assert_eq!(super::classic_fg(Color::Black), "30");
+        assert_eq!(super::classic_fg(Color::Rgb(1, 2, 3)), "32");
+        assert_eq!(super::classic_fg(Color::Indexed(15)), "32");
+    }
+
+    #[test]
+    fn write_cells_emits_classic_sgr_only() {
+        use ratatui::buffer::Cell;
+        use ratatui::style::Color;
+        let mut cell = Cell::default();
+        cell.set_symbol("A");
+        cell.fg = Color::White;
+        cell.bg = Color::Black;
+        let mut out = Vec::new();
+        super::write_cells(&mut out, [(0, 0, &cell)]).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\u{1b}[97m"), "{text}");
+        assert!(text.contains('A'), "{text}");
+        assert!(!text.contains("38;5"), "{text}");
+        assert!(!text.contains("38;2"), "{text}");
+        assert!(!text.contains("48;"), "{text}");
     }
 
     #[test]

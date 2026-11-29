@@ -111,16 +111,17 @@ fn main() -> Result<()> {
             EnableBracketedPaste
         )?;
     }
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-
     let mut app = App::new(&files, idun_on);
-    let res = run_app(&mut terminal, &mut app);
-
-    if idun_on {
+    let res = if idun_on {
+        let mut terminal = Terminal::new(idun::AnsiBackend::new(stdout))?;
+        let res = run_app(&mut terminal, &mut app);
         terminal.clear()?;
         disable_raw_mode()?;
+        terminal.show_cursor()?;
+        res
     } else {
+        let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+        let res = run_app(&mut terminal, &mut app);
         disable_raw_mode()?;
         execute!(
             terminal.backend_mut(),
@@ -129,8 +130,9 @@ fn main() -> Result<()> {
             DisableFocusChange,
             DisableBracketedPaste
         )?;
-    }
-    terminal.show_cursor()?;
+        terminal.show_cursor()?;
+        res
+    };
 
     if let Err(err) = res {
         eprintln!("Error: {:?}", err);
