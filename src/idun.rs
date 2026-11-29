@@ -165,7 +165,7 @@ impl Input {
 
 use std::io::{self, Write};
 
-use crossterm::cursor::{MoveTo, Show};
+use crossterm::cursor::MoveTo;
 use crossterm::style::Print;
 use crossterm::terminal::{self, Clear};
 use crossterm::{execute, queue};
@@ -277,7 +277,7 @@ where
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        execute!(self.writer, Show)
+        Ok(())
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
@@ -464,11 +464,12 @@ mod tests {
     }
 
     #[test]
-    fn ansi_backend_hide_cursor_writes_nothing() {
+    fn ansi_backend_cursor_show_and_hide_write_nothing() {
         use ratatui::backend::Backend;
         let mut buf = Vec::new();
         let mut backend = super::AnsiBackend::new(&mut buf);
         backend.hide_cursor().unwrap();
+        backend.show_cursor().unwrap();
         assert!(buf.is_empty());
     }
 
