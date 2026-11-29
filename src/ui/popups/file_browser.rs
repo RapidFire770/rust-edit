@@ -354,9 +354,13 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
 
     let title = match app.browser_mode {
         BrowserMode::Dir if app.browser_origin_is_save => {
-            format!(" Save to — {} ", app.browser_cwd.display())
+            let sep = if app.idun { " - " } else { " — " };
+            format!(" Save to{sep}{} ", app.browser_cwd.display())
         }
-        BrowserMode::Dir => format!(" Browse — {} ", app.browser_cwd.display()),
+        BrowserMode::Dir => {
+            let sep = if app.idun { " - " } else { " — " };
+            format!(" Browse{sep}{} ", app.browser_cwd.display())
+        }
         BrowserMode::Recent => " Recent Files ".to_string(),
     };
 
@@ -387,15 +391,19 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
     let mut lines: Vec<Line> = Vec::new();
 
     // Header hint line.
-    let hint = match app.browser_mode {
-        BrowserMode::Dir if app.browser_origin_is_save => {
-            "Enter dir: Enter/→/l   Tab: Name field / buttons   Esc: back"
-        }
-        BrowserMode::Dir => {
-            "Enter dir: Enter/→/l   Up: Backspace/←/h/-   \
+    let hint = if app.idun {
+        "Enter: open   Tab: buttons   Esc: back"
+    } else {
+        match app.browser_mode {
+            BrowserMode::Dir if app.browser_origin_is_save => {
+                "Enter dir: Enter/→/l   Tab: Name field / buttons   Esc: back"
+            }
+            BrowserMode::Dir => {
+                "Enter dir: Enter/→/l   Up: Backspace/←/h/-   \
                              Toggle hidden: Ctrl+H   Tab: footer buttons"
+            }
+            BrowserMode::Recent => "Enter: open   Del/Bksp/[x]: remove   [Clear]: all   Esc: back",
         }
-        BrowserMode::Recent => "Enter: open   Del/Bksp/[x]: remove   [Clear]: all   Esc: back",
     };
     lines.push(Line::from(Span::styled(hint, dim)));
     lines.push(Line::from(""));
@@ -414,6 +422,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
     } else if app.browser_entries.is_empty() {
         let msg = match app.browser_mode {
             BrowserMode::Dir => "(empty directory)",
+            BrowserMode::Recent if app.idun => "(no recent files yet)",
             BrowserMode::Recent => "(no recent files yet — open or save a file first)",
         };
         lines.push(Line::from(Span::styled(msg, dim)));
@@ -443,7 +452,6 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
 
         for i in show_from..show_to {
             let entry = &app.browser_entries[i];
-            let marker = if entry.is_dir { "/" } else { " " };
             let clip = if app.idun { '>' } else { '…' };
             let name = if app.browser_mode == BrowserMode::Recent {
                 format_recent_label_ending(
@@ -474,6 +482,13 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
                 selection_bg
             } else {
                 base
+            };
+            let marker = if app.idun && is_sel {
+                ">"
+            } else if entry.is_dir {
+                "/"
+            } else {
+                " "
             };
             let mut spans = vec![Span::styled(marker, dim), Span::raw(" ")];
             if app.browser_mode == BrowserMode::Recent {

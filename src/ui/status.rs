@@ -50,6 +50,7 @@ pub(crate) fn status_line(app: &App, width: usize) -> String {
         buf.line_count(),
         hint_override,
         app.idun,
+        app.select_latched,
     );
     let modified_len = modified.chars().count();
     if 1 + modified_len + fixed_rest.chars().count() > width {
@@ -72,8 +73,11 @@ pub(crate) fn status_fixed_rest(
     lines: usize,
     format_status: Option<&str>,
     idun: bool,
+    select_latched: bool,
 ) -> String {
-    let hint = format_status.unwrap_or(if idun {
+    let hint = format_status.unwrap_or(if idun && select_latched {
+        "Sel  Ctrl+Q quit  Ctrl+G help"
+    } else if idun {
         "Ctrl+Q quit  Ctrl+G help"
     } else {
         "Ctrl+Q quit  |  F1 help"
@@ -144,14 +148,22 @@ mod tests {
 
     #[test]
     fn status_read_only_hint_when_no_format_notice() {
-        let rest = status_fixed_rest("Plain", 1, 1, 1, Some("Read-only"), false);
+        let rest = status_fixed_rest("Plain", 1, 1, 1, Some("Read-only"), false, false);
         assert!(rest.contains("Read-only"));
         assert!(!rest.contains("Ctrl+Q quit"));
     }
 
     #[test]
     fn status_prefers_format_notice() {
-        let rest = status_fixed_rest("Rust", 1, 1, 10, Some("Formatted with rustfmt"), false);
+        let rest = status_fixed_rest(
+            "Rust",
+            1,
+            1,
+            10,
+            Some("Formatted with rustfmt"),
+            false,
+            false,
+        );
         assert!(rest.contains("Formatted with rustfmt"));
         assert!(!rest.contains("Ctrl+Q quit"));
         assert!(rest.contains("Ln 1, Col 1"));
@@ -172,8 +184,19 @@ mod tests {
 
     #[test]
     fn status_hint_stays_f1_when_idun_is_off() {
-        let rest = status_fixed_rest("Rust", 1, 1, 1, None, false);
+        let rest = status_fixed_rest("Rust", 1, 1, 1, None, false, false);
         assert!(rest.contains("Ctrl+Q quit  |  F1 help"));
         assert!(!rest.contains("Ctrl+G"));
+    }
+
+    #[test]
+    fn idun_status_shows_sel_while_the_latch_is_on() {
+        let mut app = crate::app::App::new(&[], true);
+        app.select_latched = true;
+        let line = status_line(&app, 80);
+        assert!(line.contains("Sel"), "{line}");
+        app.select_latched = false;
+        let line = status_line(&app, 80);
+        assert!(!line.contains("Sel"), "{line}");
     }
 }

@@ -586,13 +586,15 @@ pub fn render(f: &mut Frame, area: Rect, view: PanelView<'_>, theme: &Theme) {
     } else {
         let start = clamp_scroll(nav.scroll, rows.len(), viewport.max(1));
         for (offset, row) in rows.iter().skip(start).take(viewport).enumerate() {
-            let style = if start + offset == nav.selected {
-                selected_style
-            } else {
-                plain
-            };
+            let row_selected = start + offset == nav.selected;
+            let style = if row_selected { selected_style } else { plain };
             let text = if idun {
-                row_line_clip(&row.label, row.line_no, width, '>')
+                let prefix = if row_selected { "> " } else { "  " };
+                let body_w = width.saturating_sub(2);
+                format!(
+                    "{prefix}{}",
+                    row_line_clip(&row.label, row.line_no, body_w, '>')
+                )
             } else {
                 row_line(&row.label, row.line_no, width)
             };

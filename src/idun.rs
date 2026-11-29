@@ -44,6 +44,7 @@ pub enum Chord {
     PageUp,
     PageDown,
     Redraw,
+    NextTab,
 }
 
 /// Box drawing for Idun: `+` corners, `-` horizontal, `|` vertical.
@@ -71,6 +72,7 @@ pub fn chord(code: KeyCode, modifiers: KeyModifiers) -> Option<Chord> {
         (KeyCode::Char('t'), true) => Some(Chord::PageUp),
         (KeyCode::Char('d'), true) => Some(Chord::PageDown),
         (KeyCode::Char('l'), true) => Some(Chord::Redraw),
+        (KeyCode::Char('r'), true) => Some(Chord::NextTab),
         _ => None,
     }
 }
@@ -503,6 +505,15 @@ mod tests {
         assert!(!text.contains("38;5"), "{text}");
         assert!(!text.contains("38;2"), "{text}");
         assert!(!text.contains("48;"), "{text}");
+    }
+
+    #[test]
+    fn ctrl_r_is_next_tab() {
+        use super::Chord;
+        assert_eq!(
+            chord(KeyCode::Char('r'), KeyModifiers::CONTROL),
+            Some(Chord::NextTab)
+        );
     }
 
     #[test]

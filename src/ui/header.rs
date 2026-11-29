@@ -246,7 +246,7 @@ pub fn file_menu_items(idun: bool) -> Vec<String> {
     } else {
         "Save As (Ctrl+Alt+S)"
     };
-    [
+    let mut items: Vec<String> = [
         "New (Ctrl+N)",
         "Open (Ctrl+O)",
         "Open Project Folder",
@@ -254,11 +254,15 @@ pub fn file_menu_items(idun: bool) -> Vec<String> {
         "Save (Ctrl+S)",
         save_as,
         "Close Tab (Ctrl+W)",
-        "Quit (Ctrl+Q)",
     ]
     .into_iter()
     .map(str::to_string)
-    .collect()
+    .collect();
+    if idun {
+        items.push("Next Tab (Ctrl+R)".to_string());
+    }
+    items.push("Quit (Ctrl+Q)".to_string());
+    items
 }
 
 pub fn edit_menu_items() -> &'static [&'static str] {
@@ -714,7 +718,9 @@ mod tests {
     #[test]
     fn idun_file_and_tools_drop_chords_that_do_not_arrive() {
         let file = menu_items("File", true);
+        assert_eq!(file.len(), 9);
         assert!(file.iter().any(|item| item == "Save As"));
+        assert!(file.iter().any(|item| item == "Next Tab (Ctrl+R)"));
         assert!(!file.iter().any(|item| item.contains("Ctrl+Alt")));
         let normal = menu_items("File", false);
         assert!(normal.iter().any(|item| item == "Save As (Ctrl+Alt+S)"));

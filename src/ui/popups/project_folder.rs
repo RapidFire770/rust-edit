@@ -67,7 +67,10 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
     let popup = file_browser::file_browser_rect(area, idun);
     let title = match state.mode {
         PickerMode::Recent => " Open Project Folder ".to_string(),
-        PickerMode::Browse => format!(" Project — {} ", state.cwd.display()),
+        PickerMode::Browse => {
+            let sep = if idun { " - " } else { " — " };
+            format!(" Project{sep}{} ", state.cwd.display())
+        }
     };
     let mut block = Block::default()
         .title(title)

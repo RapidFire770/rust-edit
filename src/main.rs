@@ -1846,6 +1846,9 @@ fn idun_ctrl(app: &mut App, code: KeyCode) -> bool {
     let Some(ch) = idun::chord(code, KeyModifiers::CONTROL) else {
         return false;
     };
+    if ch == Chord::NextTab && app.popup_is_open() {
+        return false;
+    }
     match ch {
         Chord::Menu => {
             close_open_list(app);
@@ -1863,6 +1866,10 @@ fn idun_ctrl(app: &mut App, code: KeyCode) -> bool {
         Chord::PageUp => editor_page(app, false, false),
         Chord::PageDown => editor_page(app, true, false),
         Chord::Redraw => app.redraw_all = true,
+        Chord::NextTab => {
+            app.close_menu();
+            app.switch_tab(1);
+        }
     }
     true
 }
@@ -3803,6 +3810,7 @@ fn handle_menu_action(app: &mut App) {
         }
         "Save As" => app.show_file_dialog(true),
         "Close Tab" => app.close_current_tab(),
+        "Next Tab" => app.switch_tab(1),
         "Quit" => app.request_quit(),
         "Undo" => app.undo(),
         "Redo" => app.redo(),
@@ -6784,6 +6792,31 @@ mod idun_app_tests {
         let extend = app.idun && app.select_latched;
         app.active_buffer_mut().move_cursor(1, extend);
         assert!(app.active_buffer().selection.is_some());
+    }
+
+    #[test]
+    fn idun_ctrl_r_switches_to_the_next_tab() {
+        let mut app = App::new(&[], true);
+        app.new_tab();
+        app.active = 0;
+        assert_eq!(app.buffers.len(), 2);
+        assert_eq!(app.active, 0);
+        assert!(idun_ctrl(&mut app, KeyCode::Char('r')));
+        assert_eq!(app.active, 1);
+        assert!(idun_ctrl(&mut app, KeyCode::Char('r')));
+        assert_eq!(app.active, 0);
+    }
+
+    #[test]
+    fn idun_ctrl_r_ignored_while_file_dialog_is_open() {
+        let mut app = App::new(&[], true);
+        app.new_tab();
+        app.active = 0;
+        assert_eq!(app.active, 0);
+        app.show_file_dialog(false);
+        assert!(app.show_file_dialog);
+        assert!(!idun_ctrl(&mut app, KeyCode::Char('r')));
+        assert_eq!(app.active, 0);
     }
 
     #[test]

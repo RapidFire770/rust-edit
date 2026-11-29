@@ -116,13 +116,14 @@ pub fn hit_test(area: Rect, suggestions: &[String], x: u16, y: u16, idun: bool) 
     SpellingHit::Inside
 }
 
-fn title_for(word: &str) -> String {
+fn title_for(word: &str, idun: bool) -> String {
     let full = format!("Spelling: {word}");
     if full.chars().count() <= 32 {
         full
     } else {
+        let clip = if idun { '>' } else { '…' };
         let mut short: String = full.chars().take(31).collect();
-        short.push('…');
+        short.push(clip);
         short
     }
 }
@@ -177,7 +178,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     lines.push(footer);
 
     let mut block = Block::default()
-        .title(title_for(&state.word))
+        .title(title_for(&state.word, app.idun))
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
     if app.idun {

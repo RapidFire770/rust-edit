@@ -107,7 +107,8 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
     } else {
         let start = side_panel::clamp_scroll(nav.scroll, rows.len(), viewport.max(1));
         for (offset, row) in rows.iter().skip(start).take(viewport).enumerate() {
-            let style = if start + offset == nav.selected {
+            let row_selected = start + offset == nav.selected;
+            let style = if row_selected {
                 selected_style
             } else if row.is_dir {
                 dir_style
@@ -115,7 +116,9 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
                 file_style
             };
             let text = if idun {
-                project_row_text_clip(row, width, '>')
+                let prefix = if row_selected { "> " } else { "  " };
+                let body_w = width.saturating_sub(2);
+                format!("{prefix}{}", project_row_text_clip(row, body_w, '>'))
             } else {
                 project_row_text(row, width)
             };
