@@ -277,7 +277,7 @@ pub fn idun_button_line(labels: &[&str], selected: Option<usize>, theme: &Theme)
 
     let mut spans: Vec<Span<'static>> = Vec::new();
     let lead = if selected == Some(0) {
-        vec![Span::styled(">", white), Span::raw(" ")]
+        vec![Span::raw(" "), Span::styled(">", white)]
     } else {
         vec![Span::raw("  ")]
     };
@@ -402,6 +402,18 @@ mod button_row_tests {
         let mut row = ButtonRow::new(&["[ A ]", "[ B ]", "[ C ]"], &[true, false, false]);
         row.set_hover(Some(1));
         let _line = row.render(&Theme::dark_red());
+    }
+
+    #[test]
+    fn idun_button_line_marks_the_first_label() {
+        let line = idun_button_line(
+            &["[ Open ]", "[ Browse ]", "[ Cancel ]"],
+            Some(0),
+            &Theme::idun(),
+        );
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, " >[ Open ]   [ Browse ]   [ Cancel ]");
+        assert!(!text.contains('…'));
     }
 
     #[test]

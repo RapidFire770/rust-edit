@@ -6856,6 +6856,25 @@ mod idun_app_tests {
     }
 
     #[test]
+    fn idun_file_dialog_cursor_sits_on_the_first_button_mark() {
+        let mut app = App::new(&[], true);
+        app.frame_width.set(80);
+        app.frame_height.set(24);
+        app.show_file_dialog(false);
+        app.file_dialog_selected = 0;
+        let (x, y) = idun_focus_cursor(&app).unwrap();
+        let term_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let popup = crate::ui::popups::file_dialog::file_dialog_rect(term_area, true);
+        let labels = crate::ui::popups::file_dialog::button_labels(false);
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
+        assert_eq!(x, ranges[0].0 - 1);
+        assert_eq!(
+            y,
+            crate::ui::popups::file_dialog::file_dialog_button_row(popup)
+        );
+    }
+
+    #[test]
     fn idun_file_dialog_cursor_sits_on_the_mark() {
         let mut app = App::new(&[], true);
         app.frame_width.set(80);
