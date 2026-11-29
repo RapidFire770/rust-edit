@@ -57,7 +57,7 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                     "[ Always ]",
                     "Reload this file silently for the rest of the session",
                 ),
-                ("[ Browse… ]", "Open the file browser from Open/Save As"),
+                ("[ Browse ]", "Open the file browser from Open/Save As"),
                 (
                     "[ Use folder ]",
                     "Save As browse: save into the current folder using Name",
@@ -207,21 +207,25 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
 fn idun_help_rows() -> &'static [Row<'static>] {
     &[
         ("Arrows", "Move the caret"),
+        ("Ctrl+B, then arrows", "Select text. Esc clears it"),
+        ("Ctrl+A", "Select the whole file"),
+        ("Ctrl+X / C / V", "Cut, copy, paste"),
+        ("DEL / HOME", "Backspace / delete forward"),
+        ("STOP", "Copy. The latch can stay on"),
         ("Left-arrow", "Esc"),
-        ("DEL / HOME", "Backspace / Delete forward"),
-        ("STOP / Ctrl+I", "Copy / Tab"),
-        ("Ctrl+B / Ctrl+K", "Selection / comment"),
-        ("Ctrl+P / Ctrl+G / Ctrl+L", "Menu, help, redraw"),
-        ("Ctrl+Q / Ctrl+S / Ctrl+F", "Quit, save, find"),
-        ("Ctrl+Z / Ctrl+Y", "Undo and redo"),
-        ("Ctrl+X/C/V", "Cut, copy, paste"),
-        ("Ctrl+U/E / Ctrl+T/D", "Line ends / page"),
-        ("Ctrl+J / Ctrl+N/O/W", "Dedent / new, open, close"),
-        ("Save As / Word wrap", "File menu / Tools menu"),
-        ("Format / Spelling", "On the Tools menu"),
-        ("Dictionary", "On the Tools menu"),
-        ("Function List and Variables List", "On the Tools menu"),
-        ("F1-F8 and Alt", "do not arrive"),
+        ("Ctrl+I", "Tab. Inserts spaces in text"),
+        ("Ctrl+R", "Next file tab, then wraps"),
+        ("Ctrl+N / O / W", "New tab, open, close tab"),
+        ("Ctrl+P", "File menu. Left/Right change menu"),
+        ("Ctrl+G / Ctrl+L", "Help, redraw the screen"),
+        ("Ctrl+Q / S / F", "Quit, save, find"),
+        ("Ctrl+Z / Y", "Undo, redo"),
+        ("Ctrl+U / E", "Start of line, end of line"),
+        ("Ctrl+T / D", "Page up, page down"),
+        ("Ctrl+J / Ctrl+K", "Dedent, toggle comment"),
+        ("Buttons", "Left/Right/Tab, then Enter"),
+        ("Save As, lists, spelling", "On the File or Tools menu"),
+        ("F1-F8 and Alt", "Do not arrive"),
     ]
 }
 
@@ -710,49 +714,37 @@ mod tests {
     #[test]
     fn idun_help_is_one_commodore_page() {
         let text = idun_help_text();
-        assert!(text.contains("Ctrl+K"), "{text}");
-        assert!(text.contains("Spelling"), "{text}");
         assert!(!text.contains("F7"), "{text}");
         assert!(!text.contains("Alt+F"), "{text}");
         let mut at = 0;
         for key in [
             "Arrows",
-            "Left-arrow",
-            "DEL",
-            "HOME",
+            "Ctrl+B, then arrows",
+            "Ctrl+A",
+            "Ctrl+X / C / V",
+            "DEL / HOME",
             "STOP",
+            "Left-arrow",
             "Ctrl+I",
-            "Ctrl+B",
-            "Ctrl+K",
+            "Ctrl+R",
+            "Ctrl+N / O / W",
             "Ctrl+P",
-            "Ctrl+G",
-            "Ctrl+L",
-            "Ctrl+Q",
-            "Ctrl+S",
-            "Ctrl+F",
-            "Ctrl+Z",
-            "Ctrl+Y",
-            "Ctrl+X/C/V",
-            "Ctrl+U/E",
-            "Ctrl+T/D",
-            "Ctrl+J",
-            "Ctrl+N/O/W",
-            "Save As",
-            "Word wrap",
-            "Format",
-            "Spelling",
-            "Dictionary",
-            "Function List",
-            "Variables List",
-            "F1-F8",
-            "Alt",
+            "Ctrl+G / Ctrl+L",
+            "Ctrl+Q / S / F",
+            "Ctrl+Z / Y",
+            "Ctrl+U / E",
+            "Ctrl+T / D",
+            "Ctrl+J / Ctrl+K",
+            "Buttons",
+            "Save As, lists, spelling",
+            "F1-F8 and Alt",
         ] {
             let found = text[at..]
                 .find(key)
                 .unwrap_or_else(|| panic!("missing {key} in {text}"));
             at += found + key.len();
         }
-        assert!(text.contains("do not arrive"), "{text}");
+        assert!(text.contains("Do not arrive"), "{text}");
         assert!(!text.contains('←'), "{text}");
         assert!(!text.contains('–'), "{text}");
         let popup = help_rect(Rect::new(0, 0, 80, 24), true);

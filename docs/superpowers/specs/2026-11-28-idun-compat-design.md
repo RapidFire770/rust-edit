@@ -34,7 +34,7 @@ From the terminal source:
 - There is no Alt key and no Ctrl+Shift. F1 through F8 are swallowed by the terminal. Commodore+letter is handled inside the terminal and never reaches Linux. Commodore+Q quits the terminal. Commodore+Z pauses its output.
 - The `←` key is Esc. Ctrl+I is Tab. The DEL key sends `0x08`. The HOME key sends `0x7F`. STOP sends `0x03` (Ctrl+C). Ctrl+/ does not exist on the matrix. Shift+CLR blanks the C64 screen and sends nothing.
 - Mouse-tracking, bracketed paste, and the alternate screen are ignored. Bytes above 127 are drawn as PETSCII graphics. Switching on the VT100 special-graphics charset is a no-op in `tty.asm`.
-- SGR 30–37 and 90–97 are implemented. Truecolor and 256-color sequences are ignored. Every built-in theme, including monochrome, is stored as RGB, so those themes paint with the default color on this terminal. Reverse and underline use different bits in `tty.asm` than in the software 80-column renderer, so this mode does not depend on either attribute.
+- Named foreground colors are written as SGR 30–37 and 90–97. Crossterm's `38;5` form is not sent. Truecolor and 256-color sequences are ignored. Every built-in theme, including monochrome, is stored as RGB, so those themes paint with the default color on this terminal. Reverse and underline use different bits in `tty.asm` than in the software 80-column renderer, so this mode does not depend on either attribute.
 
 Crossterm's raw mode clears `IXON` and `ISIG`. Ctrl+S and Ctrl+Q reach the editor after it starts. At the shell prompt they are still eaten.
 
@@ -121,6 +121,7 @@ These chords exist only in this mode, because the usual key does not arrive:
 | Ctrl+T | Page up |
 | Ctrl+D | Page down |
 | Ctrl+L | Repaint the whole screen |
+| Ctrl+R | Next file tab, wrapping |
 
 Ctrl+I still inserts `tab_size` spaces at the caret, and it still moves between Find fields. Dedent has no Shift+Tab on this keyboard, so Ctrl+J is the chord and the Edit menu still has the item.
 
@@ -130,7 +131,9 @@ Ctrl+H is the DEL key, so it is Backspace and does not toggle hidden files. In t
 
 Save As, word wrap, format, spelling, the dictionary, and the lists have no extra chord. They stay on the menus. F7 does not arrive, so Spelling is a Tools menu item. Word wrap is already on for the session. Alt chords, function keys, Ctrl+arrow, and page keys are not advertised in this mode's help. Word-at-a-time movement is not available, because those chords do not arrive.
 
-Help in this mode is one full-screen page of the table above, plus the menu path for Save As, word wrap, format, spelling, the dictionary, and the lists. Left and Right are not needed. Esc closes it.
+Help in this mode is one full-screen page. It includes the selection latch (Ctrl+B, then arrows; Esc clears it), Ctrl+R for the next tab, and Left/Right/Tab then Enter for dialog buttons. Esc closes it.
+
+Cursor-hide is ignored. A menu or popup parks the hardware cursor on the `>` of the focused row or button instead of leaving it in the editor.
 
 ## Layout
 
