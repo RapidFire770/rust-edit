@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::ButtonRow;
+use crate::ui::button::{idun_button_line, ButtonRow};
 use crate::ui::popups::file_browser::{
     self, format_recent_label, format_recent_label_ending, recent_parent_display,
     recent_row_click_is_clear, BrowserEntry,
@@ -187,7 +187,13 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
             button.state = crate::ui::button::ButtonState::Normal;
         }
     }
-    lines.push(row.render(theme));
+    let footer = if idun {
+        let sel = (state.button < labels.len()).then_some(state.button);
+        idun_button_line(labels, sel, theme)
+    } else {
+        row.render(theme)
+    };
+    lines.push(footer);
 
     let inner = Rect::new(
         popup.x.saturating_add(1),

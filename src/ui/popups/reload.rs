@@ -6,7 +6,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::ButtonRow;
+use crate::ui::button::{idun_button_line, ButtonRow};
 use crate::App;
 
 pub fn button_labels() -> [&'static str; 3] {
@@ -58,7 +58,15 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         ratatui::text::Line::from(app.reload_message.clone()),
         ratatui::text::Line::from(""),
         ratatui::text::Line::from(""),
-        row.render(theme),
+        if app.idun {
+            idun_button_line(
+                &labels,
+                Some(app.reload_selected.min(labels.len() - 1)),
+                theme,
+            )
+        } else {
+            row.render(theme)
+        },
     ];
 
     let para = Paragraph::new(lines)

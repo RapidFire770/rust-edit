@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::ButtonRow;
+use crate::ui::button::{idun_button_line, ButtonRow};
 use crate::ui::scrollbar::{self, OverflowBar};
 use crate::App;
 
@@ -458,14 +458,22 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         }
     }
     lines.push(Line::from(""));
-    lines.push(button_line(
-        &footer_labels(),
-        state.focus == DictionaryFocus::Buttons && state.editor.is_none(),
-        state.button,
-        state.button_hover,
-        accent,
-        dim,
-    ));
+    let footer_labels = footer_labels();
+    let list_footer = if app.idun {
+        let sel = (state.focus == DictionaryFocus::Buttons && state.editor.is_none())
+            .then_some(state.button);
+        idun_button_line(&footer_labels, sel, theme)
+    } else {
+        button_line(
+            &footer_labels,
+            state.focus == DictionaryFocus::Buttons && state.editor.is_none(),
+            state.button,
+            state.button_hover,
+            accent,
+            dim,
+        )
+    };
+    lines.push(list_footer);
 
     let mut block = Block::default()
         .title(" Dictionary ")
@@ -512,14 +520,20 @@ fn render_editor(
             crate::ui::text_field::caret_cell_style(theme),
         ),
         Line::from(""),
-        button_line(
-            &editor_labels(),
-            editor.focus == EditorFocus::Buttons,
-            editor.button,
-            editor.button_hover,
-            accent,
-            dim,
-        ),
+        if idun {
+            let labels = editor_labels();
+            let sel = (editor.focus == EditorFocus::Buttons).then_some(editor.button);
+            idun_button_line(&labels, sel, theme)
+        } else {
+            button_line(
+                &editor_labels(),
+                editor.focus == EditorFocus::Buttons,
+                editor.button,
+                editor.button_hover,
+                accent,
+                dim,
+            )
+        },
         Line::from(""),
     ];
     // A short terminal clips the box; keep the field and the buttons first.

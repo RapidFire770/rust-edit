@@ -16,7 +16,7 @@ use ratatui::Frame;
 use std::path::{Path, PathBuf};
 
 use crate::theme::Theme;
-use crate::ui::button::ButtonRow;
+use crate::ui::button::{idun_button_line, ButtonRow};
 use crate::ui::scrollbar::{self, OverflowBar};
 
 /// Number of lines rendered above the list body (hint + blank separator).
@@ -529,7 +529,12 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
     if let Some(h) = app.browser_button_hover {
         row.set_hover(Some(h));
     }
-    let footer_line = row.render(theme);
+    let footer_line = if app.idun {
+        let sel = (app.browser_button_selected < 4).then_some(app.browser_button_selected);
+        idun_button_line(&labels, sel, theme)
+    } else {
+        row.render(theme)
+    };
     lines.push(footer_line);
 
     let para = Paragraph::new(lines)

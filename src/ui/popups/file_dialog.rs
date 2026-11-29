@@ -2,7 +2,7 @@
 //
 // The dialog is a typed-path field with three footer buttons:
 //   index 0 — Save / Open   (primary action)
-//   index 1 — Browse…       (opens the file-system browser popup)
+//   index 1 — Browse        (opens the file-system browser popup)
 //   index 2 — Cancel
 //
 // Activating Browse (1) does NOT close this dialog — `App::close_file_dialog`
@@ -18,13 +18,13 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::ButtonRow;
+use crate::ui::button::{idun_button_line, ButtonRow};
 
 /// Footer button labels in display order. Used by both the renderer and the
 /// mouse hit-test so they always agree.
 pub fn button_labels(is_save: bool) -> [&'static str; 3] {
     let action = if is_save { "[ Save ]" } else { "[ Open ]" };
-    [action, "[ Browse… ]", "[ Cancel ]"]
+    [action, "[ Browse ]", "[ Cancel ]"]
 }
 
 /// Popup width scales with the terminal: wide enough to be useful, never
@@ -93,7 +93,11 @@ pub fn render(
         btn_row.set_hover(Some(hover_idx));
     }
 
-    let btn_line = btn_row.render(theme);
+    let btn_line = if app.idun {
+        idun_button_line(&labels, Some(app.file_dialog_selected.min(2)), theme)
+    } else {
+        btn_row.render(theme)
+    };
 
     let lines = vec![
         Line::from("Path:"),

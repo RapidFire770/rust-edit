@@ -14,6 +14,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
+use crate::ui::button::idun_button_line;
 use crate::App;
 
 /// Number of editable rows. Kept in sync with the match arms in
@@ -140,17 +141,22 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
 
     // Footer button row.
     let labels = footer_labels();
-    let mut spans: Vec<Span> = Vec::new();
-    spans.push(Span::raw("  "));
-    for (i, l) in labels.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw("   "));
+    let footer = if app.idun {
+        idun_button_line(&labels, None, theme)
+    } else {
+        let mut spans: Vec<Span> = Vec::new();
+        spans.push(Span::raw("  "));
+        for (i, l) in labels.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw("   "));
+            }
+            let hovered = app.configure_button_hover == Some(i);
+            let style = if hovered { accent } else { dim };
+            spans.push(Span::styled(*l, style));
         }
-        let hovered = app.configure_button_hover == Some(i);
-        let style = if hovered { accent } else { dim };
-        spans.push(Span::styled(*l, style));
-    }
-    lines.push(Line::from(spans));
+        Line::from(spans)
+    };
+    lines.push(footer);
 
     let para = Paragraph::new(lines).block(block).style(dim);
 

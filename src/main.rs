@@ -2690,15 +2690,25 @@ fn popup_ctrl_action(code: KeyCode, app: &App) -> Option<PopupCtrl> {
 }
 
 fn handle_reload_key(code: KeyCode, app: &mut App) {
+    let left = if app.idun {
+        matches!(code, KeyCode::Left | KeyCode::BackTab | KeyCode::Up)
+    } else {
+        matches!(code, KeyCode::Left | KeyCode::BackTab)
+    };
+    let right = if app.idun {
+        matches!(code, KeyCode::Right | KeyCode::Tab | KeyCode::Down)
+    } else {
+        matches!(code, KeyCode::Right | KeyCode::Tab)
+    };
     match code {
-        KeyCode::Left | KeyCode::BackTab => {
+        _ if left => {
             app.reload_selected = if app.reload_selected == 0 {
                 2
             } else {
                 app.reload_selected - 1
             };
         }
-        KeyCode::Right | KeyCode::Tab => {
+        _ if right => {
             app.reload_selected = (app.reload_selected + 1) % 3;
         }
         KeyCode::Char('y' | 'Y' | 'r' | 'R') => {
@@ -2725,6 +2735,14 @@ fn handle_reload_key(code: KeyCode, app: &mut App) {
 /// Returns true when the caller should leave `run_app` immediately (quit confirmed).
 fn handle_confirm_key(code: KeyCode, app: &mut App) -> bool {
     match code {
+        KeyCode::Left | KeyCode::Up if app.idun => {
+            app.confirm_selected = 0;
+            false
+        }
+        KeyCode::Right | KeyCode::Down if app.idun => {
+            app.confirm_selected = 1;
+            false
+        }
         KeyCode::Left => {
             app.confirm_selected = 0;
             false
@@ -2869,8 +2887,18 @@ fn handle_file_browser_key(code: KeyCode, app: &mut App) {
 }
 
 fn handle_file_dialog_key(code: KeyCode, app: &mut App) {
+    let left = if app.idun {
+        matches!(code, KeyCode::Left | KeyCode::BackTab | KeyCode::Up)
+    } else {
+        matches!(code, KeyCode::Left | KeyCode::BackTab)
+    };
+    let right = if app.idun {
+        matches!(code, KeyCode::Right | KeyCode::Tab | KeyCode::Down)
+    } else {
+        matches!(code, KeyCode::Right | KeyCode::Tab)
+    };
     match code {
-        KeyCode::Left | KeyCode::BackTab => {
+        _ if left => {
             // Cycle 0 -> 2 -> 1 -> 0 (right-to-left visual order).
             app.file_dialog_selected = match app.file_dialog_selected {
                 0 => 2,
@@ -2878,7 +2906,7 @@ fn handle_file_dialog_key(code: KeyCode, app: &mut App) {
                 _ => 0,
             };
         }
-        KeyCode::Right | KeyCode::Tab => {
+        _ if right => {
             // Cycle 0 -> 1 -> 2 -> 0.
             app.file_dialog_selected = match app.file_dialog_selected {
                 0 => 1,

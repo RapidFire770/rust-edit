@@ -12,7 +12,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::ButtonRow;
+use crate::ui::button::{idun_button_line, ButtonRow};
 use crate::App;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,19 +156,25 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     }
     lines.push(Line::from(""));
     let labels = footer_labels();
-    let mut spans = vec![Span::raw("  ")];
-    for (index, label) in labels.iter().enumerate() {
-        if index > 0 {
-            spans.push(Span::raw("   "));
+    let footer = if app.idun {
+        let sel = (state.focus == SpellingFocus::Buttons).then_some(state.button);
+        idun_button_line(&labels, sel, theme)
+    } else {
+        let mut spans = vec![Span::raw("  ")];
+        for (index, label) in labels.iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::raw("   "));
+            }
+            let hovered = state.button_hover == Some(index);
+            let chosen = state.focus == SpellingFocus::Buttons
+                && state.button_hover.is_none()
+                && state.button == index;
+            let style = if hovered || chosen { accent } else { dim };
+            spans.push(Span::styled(*label, style));
         }
-        let hovered = state.button_hover == Some(index);
-        let chosen = state.focus == SpellingFocus::Buttons
-            && state.button_hover.is_none()
-            && state.button == index;
-        let style = if hovered || chosen { accent } else { dim };
-        spans.push(Span::styled(*label, style));
-    }
-    lines.push(Line::from(spans));
+        Line::from(spans)
+    };
+    lines.push(footer);
 
     let mut block = Block::default()
         .title(title_for(&state.word))

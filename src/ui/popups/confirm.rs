@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::ButtonGroup;
+use crate::ui::button::{idun_button_line, ButtonGroup};
 
 /// Compute the centered popup rect for the given message, mirroring `render_confirm`.
 /// Exposed so the mouse handler can hit-test the buttons against the same geometry.
@@ -63,7 +63,11 @@ pub fn render_confirm(f: &mut Frame, area: Rect, theme: &Theme, message: &str, a
         btn_group.set_hover(Some(hover_idx));
     }
 
-    let btn_line = btn_group.render(theme);
+    let btn_line = if app.idun {
+        idun_button_line(&labels, Some(app.confirm_selected), theme)
+    } else {
+        btn_group.render(theme)
+    };
 
     let lines = vec![
         ratatui::text::Line::from(""),

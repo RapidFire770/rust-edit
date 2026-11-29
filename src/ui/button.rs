@@ -269,6 +269,35 @@ impl<'a> ButtonRow<'a> {
     }
 }
 
+/// Idun (C64) dialog footer: `>` replaces the space before the selected label.
+/// Spacing matches [`ButtonRow::render`] / [`ButtonRow::button_x_ranges`].
+pub fn idun_button_line(labels: &[&str], selected: Option<usize>, theme: &Theme) -> Line<'static> {
+    let white = Style::default().fg(Color::White);
+    let dim = Style::default().fg(Color::from(&theme.editor_fg));
+
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let lead = if selected == Some(0) {
+        vec![Span::styled(">", white), Span::raw(" ")]
+    } else {
+        vec![Span::raw("  ")]
+    };
+    spans.extend(lead);
+
+    for (i, label) in labels.iter().enumerate() {
+        if i > 0 {
+            if selected == Some(i) {
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(">", white));
+            } else {
+                spans.push(Span::raw("   "));
+            }
+        }
+        let style = if selected == Some(i) { white } else { dim };
+        spans.push(Span::styled((*label).to_string(), style));
+    }
+    Line::from(spans)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +402,17 @@ mod button_row_tests {
         let mut row = ButtonRow::new(&["[ A ]", "[ B ]", "[ C ]"], &[true, false, false]);
         row.set_hover(Some(1));
         let _line = row.render(&Theme::dark_red());
+    }
+
+    #[test]
+    fn idun_button_line_marks_the_selected_label() {
+        let line = idun_button_line(
+            &["[ Open ]", "[ Browse ]", "[ Cancel ]"],
+            Some(1),
+            &Theme::idun(),
+        );
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "  [ Open ]  >[ Browse ]   [ Cancel ]");
+        assert!(!text.contains('…'));
     }
 }
