@@ -46,5 +46,9 @@
     - C64 Ultimate: 192.168.100.193
     - Idun cartridge: 192.168.100.39
     - Cartridge source: `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`
-- [ ] Implement a stripped down theming option for the Idun compat mode
+- [ ] Implement a stripped down version of the theming system for the Idun compatible mode. Choose colors for text, comments, variables and functions from the available C64 color pallet.
 - [ ] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.
+- [ ] Tools when editing BASIC files. Only appear in tools menu when a .bas file is open.
+    - Line Renumbering tool, default remumber step of 10, asks the user what step they want before renumbering. 
+    - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels. Runnable from within the program or just from the command line without opening the full program.
+
