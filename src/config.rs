@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+use crate::idun::{parse_idun_color, IdunPalette, IdunRole};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -13,6 +14,84 @@ pub const RECENT_FILES_MAX: usize = 10;
 
 /// Maximum number of project folders kept in the recent-projects list.
 pub const RECENT_PROJECTS_MAX: usize = 10;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IdunColors {
+    pub text: String,
+    pub comment: String,
+    pub variable: String,
+    pub function: String,
+    pub keyword: String,
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub string: String,
+    pub number: String,
+    pub spelling: String,
+    pub line_number: String,
+    pub status: String,
+    pub menu: String,
+    pub selection: String,
+    pub chrome: String,
+}
+
+impl Default for IdunColors {
+    fn default() -> Self {
+        Self::from_palette(IdunPalette::builtin())
+    }
+}
+
+impl IdunColors {
+    pub fn palette(&self) -> IdunPalette {
+        let mut palette = IdunPalette::builtin();
+        let pairs = [
+            (IdunRole::Text, self.text.as_str()),
+            (IdunRole::Comment, self.comment.as_str()),
+            (IdunRole::Variable, self.variable.as_str()),
+            (IdunRole::Function, self.function.as_str()),
+            (IdunRole::Keyword, self.keyword.as_str()),
+            (IdunRole::Type, self.type_name.as_str()),
+            (IdunRole::String, self.string.as_str()),
+            (IdunRole::Number, self.number.as_str()),
+            (IdunRole::Spelling, self.spelling.as_str()),
+            (IdunRole::LineNumber, self.line_number.as_str()),
+            (IdunRole::Status, self.status.as_str()),
+            (IdunRole::Menu, self.menu.as_str()),
+            (IdunRole::Selection, self.selection.as_str()),
+            (IdunRole::Chrome, self.chrome.as_str()),
+        ];
+        for (role, name) in pairs {
+            if let Some(color) = parse_idun_color(name) {
+                palette.set(role, color);
+            }
+        }
+        palette
+    }
+
+    pub fn from_palette(palette: IdunPalette) -> Self {
+        let name = |role: IdunRole| palette.get(role).label.to_string();
+        Self {
+            text: name(IdunRole::Text),
+            comment: name(IdunRole::Comment),
+            variable: name(IdunRole::Variable),
+            function: name(IdunRole::Function),
+            keyword: name(IdunRole::Keyword),
+            type_name: name(IdunRole::Type),
+            string: name(IdunRole::String),
+            number: name(IdunRole::Number),
+            spelling: name(IdunRole::Spelling),
+            line_number: name(IdunRole::LineNumber),
+            status: name(IdunRole::Status),
+            menu: name(IdunRole::Menu),
+            selection: name(IdunRole::Selection),
+            chrome: name(IdunRole::Chrome),
+        }
+    }
+
+    pub fn normalized(&self) -> Self {
+        Self::from_palette(self.palette())
+    }
+}
 
 /// Missing keys in `config.toml` fall back to [`Config::default`] per field,
 /// so an older or partial file keeps every setting it does contain.
@@ -44,6 +123,9 @@ pub struct Config {
 
     /// Idun C64 terminal mode: `"auto"`, `"on"`, or `"off"`. Default `"auto"`.
     pub idun: String,
+
+    #[serde(default)]
+    pub idun_colors: IdunColors,
 }
 
 impl Default for Config {
@@ -59,6 +141,7 @@ impl Default for Config {
             auto_reload_all: false,
             spellcheck: false,
             idun: "auto".to_string(),
+            idun_colors: IdunColors::default(),
         }
     }
 }
@@ -76,12 +159,18 @@ impl Config {
     pub fn load() -> Self {
         if let Some(path) = Self::config_file() {
             if let Ok(content) = fs::read_to_string(&path) {
-                if let Ok(cfg) = toml::from_str::<Config>(&content) {
+                if let Some(cfg) = Self::from_toml_str(&content) {
                     return cfg;
                 }
             }
         }
         Self::default()
+    }
+
+    pub fn from_toml_str(content: &str) -> Option<Self> {
+        let mut cfg = toml::from_str::<Config>(content).ok()?;
+        cfg.idun_colors = cfg.idun_colors.normalized();
+        Some(cfg)
     }
 
     /// Save to disk. Creates directories if needed. Errors are swallowed for MVP (user will see on next open).
@@ -542,6 +631,34 @@ mod tests {
             toml::from_str("theme = \"light\"\nrecent_files = [\"/tmp/a.rs\"]\n").unwrap();
         assert!(cfg.recent_projects.is_empty());
         assert_eq!(cfg.recent_files, vec!["/tmp/a.rs".to_string()]);
+    }
+
+    #[test]
+    fn missing_idun_colors_use_the_builtin_names() {
+        let cfg = Config::from_toml_str("theme = \"light\"\n").unwrap();
+        assert_eq!(cfg.theme, "light");
+        assert_eq!(cfg.idun_colors.text, "green");
+        assert_eq!(cfg.idun_colors.variable, "yellow");
+        assert_eq!(cfg.idun_colors.string, "grey");
+        assert_eq!(cfg.idun_colors.chrome, "green");
+    }
+
+    #[test]
+    fn one_bad_idun_color_defaults_that_role_only() {
+        let raw = r#"
+theme = "dark-red"
+[idun_colors]
+text = "light_grey"
+comment = "Light Blue"
+"#;
+        let cfg = Config::from_toml_str(raw).unwrap();
+        assert_eq!(cfg.theme, "dark-red");
+        assert_eq!(cfg.idun_colors.text, "green");
+        assert_eq!(cfg.idun_colors.comment, "light blue");
+        assert_eq!(cfg.idun_colors.menu, "white");
+        let round = toml::to_string(&cfg.idun_colors).unwrap();
+        assert!(round.contains("comment = \"light blue\""));
+        assert!(!round.contains("light_grey"));
     }
 
     #[test]
