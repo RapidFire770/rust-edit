@@ -307,6 +307,12 @@ pub struct IdunPalette {
     roles: [IdunColor; 14],
 }
 
+impl Default for IdunPalette {
+    fn default() -> Self {
+        Self::builtin()
+    }
+}
+
 #[allow(dead_code)]
 impl IdunPalette {
     pub fn builtin() -> Self {

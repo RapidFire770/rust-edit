@@ -95,6 +95,12 @@ fn idun_field_cols(width: usize) -> usize {
     (room / 2).max(1)
 }
 
+fn idun_find_styles(theme: &crate::theme::Theme) -> (Style, Style, Style) {
+    let chrome = Style::default().fg(Color::from(&theme.editor_fg));
+    let focus = Style::default().fg(Color::from(&theme.accent));
+    (chrome, chrome, focus)
+}
+
 fn find_chrome(theme: &crate::theme::Theme, idun: bool) -> Style {
     if idun {
         Style::default().fg(Color::from(&theme.status_fg))
@@ -110,9 +116,7 @@ fn bar_spans(
     width: usize,
 ) -> Vec<Span<'static>> {
     let (bg, dim, accent) = if idun {
-        let text = Style::default().fg(Color::from(&theme.editor_fg));
-        let label = Style::default().fg(Color::from(&theme.status_fg));
-        (text, label, text)
+        idun_find_styles(theme)
     } else {
         (
             Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White),
@@ -246,6 +250,19 @@ mod tests {
 
     fn shown(spans: &[Span]) -> String {
         spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn idun_find_label_is_chrome_and_the_focused_field_is_selection() {
+        use crate::theme::ColorDef;
+        let mut theme = crate::theme::Theme::idun();
+        theme.editor_fg = ColorDef::Named("cyan".to_string());
+        theme.accent = ColorDef::Named("lightred".to_string());
+        theme.status_fg = ColorDef::Named("white".to_string());
+        let (bar, label, focused) = idun_find_styles(&theme);
+        assert_eq!(bar.fg, Some(Color::Cyan));
+        assert_eq!(label.fg, Some(Color::Cyan));
+        assert_eq!(focused.fg, Some(Color::LightRed));
     }
 
     #[test]

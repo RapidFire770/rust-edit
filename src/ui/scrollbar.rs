@@ -92,6 +92,18 @@ pub fn render_always(f: &mut Frame, area: Rect, bar: OverflowBar, theme: &Theme)
     render_ex(f, area, bar, theme, true);
 }
 
+fn bar_fg(theme: &Theme) -> (Style, Style) {
+    if theme.name == "idun" {
+        let line = Style::default().fg(Color::from(&theme.line_number_fg));
+        (line, line)
+    } else {
+        (
+            Style::default().fg(Color::from(&theme.editor_fg)),
+            Style::default().fg(Color::from(&theme.accent)),
+        )
+    }
+}
+
 fn render_ex(f: &mut Frame, area: Rect, bar: OverflowBar, theme: &Theme, always: bool) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -103,8 +115,7 @@ fn render_ex(f: &mut Frame, area: Rect, bar: OverflowBar, theme: &Theme, always:
     let mut state = ScrollbarState::new(bar.content_length())
         .position(bar.clamp_position(bar.position))
         .viewport_content_length(vis);
-    let fg = Style::default().fg(Color::from(&theme.editor_fg));
-    let accent = Style::default().fg(Color::from(&theme.accent));
+    let (fg, accent) = bar_fg(theme);
     let (begin, end, track, thumb) = if theme.name == "idun" {
         ("+", "+", "|", "+")
     } else {
@@ -151,16 +162,11 @@ pub fn render_horizontal(f: &mut Frame, area: Rect, bar: OverflowBar, theme: &Th
     // Same editor background as the text so this row is not a second, taller
     // "bar" behind the line glyphs.
     let bg = Color::from(&theme.editor_bg);
-    let fg = if theme.name == "idun" {
-        Style::default().fg(Color::from(&theme.editor_fg))
-    } else {
-        Style::default().fg(Color::from(&theme.editor_fg)).bg(bg)
-    };
-    let accent = if theme.name == "idun" {
-        Style::default().fg(Color::from(&theme.accent))
-    } else {
-        Style::default().fg(Color::from(&theme.accent)).bg(bg)
-    };
+    let (mut fg, mut accent) = bar_fg(theme);
+    if theme.name != "idun" {
+        fg = fg.bg(bg);
+        accent = accent.bg(bg);
+    }
     let (begin, end, track, thumb) = if theme.name == "idun" {
         ("<", ">", "-", "+")
     } else {
@@ -289,5 +295,16 @@ mod tests {
         assert_eq!(HORIZONTAL_TRACK, "─");
         assert_eq!(HORIZONTAL_THUMB, "━");
         assert_eq!(HORIZONTAL_END, "┘");
+    }
+
+    #[test]
+    fn idun_scrollbar_track_and_thumb_share_the_line_number_color() {
+        use crate::theme::ColorDef;
+        let mut theme = Theme::idun();
+        theme.line_number_fg = ColorDef::Named("lightblue".to_string());
+        theme.accent = ColorDef::Named("white".to_string());
+        let (track, thumb) = bar_fg(&theme);
+        assert_eq!(track.fg, Some(Color::LightBlue));
+        assert_eq!(thumb.fg, Some(Color::LightBlue));
     }
 }

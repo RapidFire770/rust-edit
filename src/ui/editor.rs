@@ -56,7 +56,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
     }
     f.render_widget(
         Paragraph::new(lines)
-            .style(theme.editor_bg_style())
+            .style(editor_base_style(app.idun, &app.idun_palette, theme))
             .block(block),
         content_area,
     );
@@ -84,7 +84,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
     if let Some(hbar_row) = hbar_area {
         // Full width, including the vertical-bar column, so `┘` meets `↓`
         // instead of leaving a dead corner hole on the right.
-        f.render_widget(Paragraph::new("").style(theme.editor_bg_style()), hbar_row);
+        f.render_widget(
+            Paragraph::new("").style(editor_base_style(app.idun, &app.idun_palette, theme)),
+            hbar_row,
+        );
         crate::ui::scrollbar::render_horizontal(
             f,
             hbar_row,
@@ -312,7 +315,38 @@ pub fn render_with_highlights(
         lines.push(Line::from(""));
     }
     let editor = Paragraph::new(lines)
-        .style(theme.editor_bg_style())
+        .style(editor_base_style(false, &crate::idun::IdunPalette::builtin(), theme))
         .block(Block::default().borders(Borders::NONE));
     f.render_widget(editor, area);
+}
+
+pub(crate) fn editor_base_style(
+    idun: bool,
+    palette: &crate::idun::IdunPalette,
+    theme: &Theme,
+) -> Style {
+    if idun {
+        palette.style(crate::idun::IdunRole::Text).bg(Color::Black)
+    } else {
+        theme.editor_bg_style()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::idun::{parse_idun_color, IdunRole};
+
+    #[test]
+    fn idun_editor_base_uses_the_text_color() {
+        let mut app = App::new(&[], true);
+        app.idun_palette
+            .set(IdunRole::Text, parse_idun_color("yellow").unwrap());
+        app.idun_palette
+            .set(IdunRole::Chrome, parse_idun_color("green").unwrap());
+        let style = editor_base_style(app.idun, &app.idun_palette, app.current_theme());
+        assert_eq!(style.fg, Some(Color::LightYellow));
+        assert_eq!(style.bg, Some(Color::Black));
+    }
 }

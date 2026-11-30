@@ -359,6 +359,21 @@ pub fn menu_x(name: &str) -> u16 {
         .unwrap_or(0)
 }
 
+fn idun_theme_fg(def: &crate::theme::ColorDef) -> Color {
+    if let crate::theme::ColorDef::Named(name) = def {
+        if let Some(c) = crate::idun::parse_idun_color(name) {
+            return c.color;
+        }
+    }
+    Color::from(def)
+}
+
+fn idun_dropdown_style(theme: &crate::theme::Theme) -> Style {
+    Style::default()
+        .fg(idun_theme_fg(&theme.header_fg))
+        .bg(Color::Black)
+}
+
 /// Render a dropdown popup for a menu.
 /// Positioned below header. Uses simple bordered list.
 pub fn render_dropdown(
@@ -374,35 +389,55 @@ pub fn render_dropdown(
     let item_strs = menu_items(menu, idun);
     let dropdown_area = dropdown_rect(area, menu, idun);
 
-    let items: Vec<ListItem> = item_strs
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            if i == selected {
-                ListItem::new(Span::styled(
-                    format!("> {}", s),
-                    Style::default()
-                        .fg(Color::from(&theme.accent))
-                        .add_modifier(Modifier::BOLD),
-                ))
-            } else {
-                ListItem::new(format!("  {}", s))
-            }
-        })
-        .collect();
+    let items: Vec<ListItem> = if idun {
+        let row = idun_dropdown_style(theme);
+        item_strs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mark = if i == selected { '>' } else { ' ' };
+                ListItem::new(Span::styled(format!("{mark} {s}"), row))
+            })
+            .collect()
+    } else {
+        item_strs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                if i == selected {
+                    ListItem::new(Span::styled(
+                        format!("> {}", s),
+                        Style::default()
+                            .fg(Color::from(&theme.accent))
+                            .add_modifier(Modifier::BOLD),
+                    ))
+                } else {
+                    ListItem::new(format!("  {}", s))
+                }
+            })
+            .collect()
+    };
 
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .style(theme.editor_bg_style()); // or header-ish
+    let mut block = Block::default().borders(Borders::ALL);
     if idun {
-        block = block.border_set(crate::idun::ASCII_BORDER);
+        block = block
+            .border_set(crate::idun::ASCII_BORDER)
+            .style(idun_dropdown_style(theme));
+    } else {
+        block = block.style(theme.editor_bg_style());
     }
 
-    let list = List::new(items).block(block).style(
-        Style::default()
-            .fg(Color::from(&theme.editor_fg))
-            .bg(Color::from(&theme.editor_bg)),
-    );
+    let list = if idun {
+        List::new(items)
+            .block(block)
+            .style(idun_dropdown_style(theme))
+    } else {
+        List::new(items).block(block).style(
+            Style::default()
+                .fg(Color::from(&theme.editor_fg))
+                .bg(Color::from(&theme.editor_bg)),
+        )
+    };
 
     // Clear under to avoid bleed
     f.render_widget(ratatui::widgets::Clear, dropdown_area);
@@ -811,6 +846,16 @@ mod tests {
         let settings = MENU_BUTTONS.last().unwrap();
         let settings_end = settings.x as usize + settings.label.chars().count();
         assert_eq!(MENU_BLOCK_COLS, settings_end + 2);
+    }
+
+    #[test]
+    fn idun_dropdown_row_is_the_menu_color_without_bold() {
+        use crate::theme::ColorDef;
+        let mut theme = crate::theme::Theme::idun();
+        theme.header_fg = ColorDef::Named("yellow".to_string());
+        let style = idun_dropdown_style(&theme);
+        assert_eq!(style.fg, Some(Color::LightYellow));
+        assert!(style.add_modifier.is_empty());
     }
 
     #[test]

@@ -6,6 +6,7 @@
 use crate::buffer::Buffer;
 use crate::config::Config;
 use crate::file_watch::{classify, DiskEvent, FileStamp};
+use crate::idun::{apply_idun_palette, IdunPalette};
 use crate::syntax::SyntaxHighlighter;
 use crate::theme::Theme;
 use crate::ui::find::{FindFocus, FindState};
@@ -30,6 +31,7 @@ pub struct App {
     pub theme: Theme,
     /// C64 / vt100 session. Word wrap and the ANSI theme stay in memory.
     pub idun: bool,
+    pub idun_palette: IdunPalette,
     /// Cut/copy yank buffer when `idun` (no OS clipboard).
     idun_clipboard: Option<String>,
     /// Selection latch for a keyboard without Shift+arrow. Starts false.
@@ -286,17 +288,20 @@ fn recent_project_entries(paths: &[String]) -> Vec<crate::ui::popups::file_brows
 impl App {
     pub fn new(initial_files: &[String], idun: bool) -> Self {
         let mut config = Config::load();
+        let idun_palette = config.idun_colors.palette();
         let mut theme = crate::themes::ThemeRegistry::load()
             .by_name(&config.theme)
             .cloned()
             .unwrap_or_default();
         if idun {
             theme = Theme::idun();
+            apply_idun_palette(&mut theme, &idun_palette);
             // In memory only. App::new must not call Config::save.
             config.word_wrap = true;
         }
         let mut highlighter = SyntaxHighlighter::new();
         highlighter.idun = idun;
+        highlighter.palette = idun_palette;
 
         let mut buffers = Vec::new();
         let mut notices: Vec<String> = Vec::new();
@@ -345,6 +350,7 @@ impl App {
             config,
             theme,
             idun,
+            idun_palette,
             idun_clipboard: None,
             select_latched: false,
             redraw_all: false,
