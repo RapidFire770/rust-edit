@@ -10,13 +10,14 @@ use syntect::highlighting::{FontStyle, HighlightState, ThemeSet};
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
 use crate::buffer::Language;
-use crate::theme::Theme;
+use crate::idun::{IdunPalette, IdunRole};
 
 pub struct SyntaxHighlighter {
     pub syntax_set: SyntaxSet,
     pub theme_set: ThemeSet,
-    /// Remap syntect scopes onto `Theme::idun` named ANSI colors.
+    /// Remap syntect scopes onto named Idun palette colors.
     pub idun: bool,
+    pub palette: IdunPalette,
 }
 
 /// Syntect parse + highlight state at a line boundary. Callers cache these so a
@@ -68,31 +69,25 @@ fn ranges_to_spans(ranges: Vec<(syntect::highlighting::Style, &str)>) -> Vec<Spa
     spans
 }
 
-fn idun_fg_style(theme: &Theme, role: &str) -> Style {
-    let color = match role {
-        "keyword" => &theme.keyword,
-        "function" => &theme.function,
-        "type_name" => &theme.type_name,
-        "string" => &theme.string,
-        "number" => &theme.number,
-        "comment" => &theme.comment,
-        _ => &theme.editor_fg,
-    };
-    Style::default().fg(Color::from(color))
+fn idun_fg_style(palette: IdunPalette, role: IdunRole) -> Style {
+    palette.style(role)
 }
 
-fn idun_scope_role(name: &str) -> Option<&'static str> {
+fn idun_scope_role(name: &str) -> Option<IdunRole> {
     if name.starts_with("constant.numeric") {
-        return Some("number");
+        return Some(IdunRole::Number);
     }
     if name.starts_with("entity.name.function")
         || name.starts_with("support.function")
         || name.starts_with("variable.function")
     {
-        return Some("function");
+        return Some(IdunRole::Function);
+    }
+    if name.starts_with("variable") {
+        return Some(IdunRole::Variable);
     }
     if name.starts_with("storage.type.function") {
-        return Some("keyword");
+        return Some(IdunRole::Keyword);
     }
     if name.starts_with("entity.name.type")
         || name.starts_with("entity.name.class")
@@ -102,25 +97,25 @@ fn idun_scope_role(name: &str) -> Option<&'static str> {
         || name.starts_with("support.class")
         || name.starts_with("storage.type")
     {
-        return Some("type_name");
+        return Some(IdunRole::Type);
     }
     if name.starts_with("keyword") || name.starts_with("storage") {
-        return Some("keyword");
+        return Some(IdunRole::Keyword);
     }
     None
 }
 
 /// Innermost matching role. A comment or string on the stack keeps that color
 /// so a keyword token inside either one does not pick up bright green.
-fn idun_role(scopes: &[Scope]) -> &'static str {
+fn idun_role(scopes: &[Scope]) -> IdunRole {
     let names: Vec<String> = scopes.iter().map(|scope| scope.to_string()).collect();
     if names.iter().any(|name| name.starts_with("comment")) {
-        return "comment";
+        return IdunRole::Comment;
     }
     if names.iter().any(|name| name.starts_with("string")) {
-        return "string";
+        return IdunRole::String;
     }
-    let mut role = "editor_fg";
+    let mut role = IdunRole::Text;
     for name in &names {
         if let Some(next) = idun_scope_role(name) {
             role = next;
@@ -130,19 +125,19 @@ fn idun_role(scopes: &[Scope]) -> &'static str {
 }
 
 fn idun_line(
+    palette: IdunPalette,
     parse: &mut ParseState,
     stack: &mut ScopeStack,
     line: &str,
     stripped: &str,
     syntax_set: &SyntaxSet,
 ) -> Vec<Span<'static>> {
-    let theme = Theme::idun();
     let ops = match parse.parse_line(line, syntax_set) {
         Ok(ops) => ops,
         Err(_) => {
             return vec![Span::styled(
                 stripped.to_string(),
-                idun_fg_style(&theme, "editor_fg"),
+                idun_fg_style(palette, IdunRole::Text),
             )];
         }
     };
@@ -155,7 +150,7 @@ fn idun_line(
         }
         spans.push(Span::styled(
             trimmed.to_string(),
-            idun_fg_style(&theme, idun_role(stack.as_slice())),
+            idun_fg_style(palette, idun_role(stack.as_slice())),
         ));
     }
     if spans.is_empty() {
@@ -183,6 +178,7 @@ impl SyntaxHighlighter {
             syntax_set,
             theme_set: ThemeSet::load_defaults(),
             idun: false,
+            palette: IdunPalette::builtin(),
         }
     }
 
@@ -298,6 +294,7 @@ impl SyntaxHighlighter {
 
             if let Some((parse, stack)) = idun_parse.as_mut() {
                 out.push(idun_line(
+                    self.palette,
                     parse,
                     stack,
                     &highlighted_line,
@@ -411,7 +408,14 @@ impl SyntaxHighlighter {
                 .highlight_line(&highlighted_line, &self.syntax_set)
                 .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), stripped)]);
             if let Some((parse, stack)) = idun_cursor.as_mut() {
-                let spans = idun_line(parse, stack, &highlighted_line, stripped, &self.syntax_set);
+                let spans = idun_line(
+                    self.palette,
+                    parse,
+                    stack,
+                    &highlighted_line,
+                    stripped,
+                    &self.syntax_set,
+                );
                 if i >= span_start {
                     out.push(spans);
                 }
@@ -709,6 +713,28 @@ mod tests {
             fg_containing(&block[1], "still"),
             "a block comment continues onto the next line"
         );
+    }
+
+    #[test]
+    fn idun_roles_keep_comment_and_string_ahead_of_names() {
+        use crate::idun::IdunRole;
+        use syntect::parsing::Scope;
+
+        let scope = |name: &str| Scope::new(name).unwrap();
+        assert_eq!(
+            idun_role(&[scope("comment.line"), scope("keyword")]),
+            IdunRole::Comment
+        );
+        assert_eq!(
+            idun_role(&[scope("string.quoted"), scope("variable.other")]),
+            IdunRole::String
+        );
+        assert_eq!(idun_role(&[scope("variable.function")]), IdunRole::Function);
+        assert_eq!(idun_role(&[scope("variable.other")]), IdunRole::Variable);
+        assert_eq!(idun_role(&[scope("keyword.control")]), IdunRole::Keyword);
+        assert_eq!(idun_role(&[scope("entity.name.type")]), IdunRole::Type);
+        assert_eq!(idun_role(&[scope("constant.numeric")]), IdunRole::Number);
+        assert_eq!(idun_role(&[]), IdunRole::Text);
     }
 
     #[test]

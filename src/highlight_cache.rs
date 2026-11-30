@@ -16,7 +16,12 @@ pub struct HighlightCache {
     start_line: usize,
     spans: Vec<Vec<Span<'static>>>,
     /// `None` after `invalidate` / construction so the next fill cannot match.
-    keys: Option<(Language, u64 /* generation */, u64 /* source */)>,
+    keys: Option<(
+        Language,
+        u64, /* generation */
+        u64, /* source */
+        u64, /* syntax_key */
+    )>,
     /// Snapshots of the state that *starts* highlighting `line`. Always includes 0.
     checkpoints: Vec<(usize, HighlightSnapshot)>,
     /// Snapshot at `start_line + spans.len()`, used to append when scrolling down.
@@ -58,7 +63,12 @@ impl HighlightCache {
         generation: u64,
         source: u64,
     ) {
-        if self.keys != Some((language, generation, source)) {
+        let palette_key = if highlighter.idun {
+            highlighter.palette.syntax_key()
+        } else {
+            0
+        };
+        if self.keys != Some((language, generation, source, palette_key)) {
             self.invalidate();
         }
 
@@ -67,7 +77,7 @@ impl HighlightCache {
             self.start_line = 0;
             self.frontier = None;
             self.checkpoints.clear();
-            self.keys = Some((language, generation, source));
+            self.keys = Some((language, generation, source, palette_key));
             return;
         }
 
@@ -83,7 +93,7 @@ impl HighlightCache {
             self.spans.clear();
             self.start_line = desired_start.min(n_lines);
             self.frontier = None;
-            self.keys = Some((language, generation, source));
+            self.keys = Some((language, generation, source, palette_key));
             return;
         }
 
@@ -98,7 +108,7 @@ impl HighlightCache {
         }
 
         self.trim_to_desired(desired_start, desired_end);
-        self.keys = Some((language, generation, source));
+        self.keys = Some((language, generation, source, palette_key));
     }
 
     #[allow(dead_code)] // exercised by highlight_cache unit tests
@@ -539,6 +549,23 @@ mod tests {
         let cached = cache.line_spans(2).expect("line 2 cached after scroll-up");
         assert_eq!(first_fg(cached), first_fg(&full[2]));
         assert_eq!(joined_text(cached), joined_text(&full[2]));
+    }
+
+    #[test]
+    fn a_new_syntax_palette_refills_the_window() {
+        use crate::idun::{parse_idun_color, IdunRole};
+
+        let lines: Vec<String> = (0..5).map(|i| format!("let n{i} = {i};\n")).collect();
+        let n = lines.len();
+        let mut sh = SyntaxHighlighter::new();
+        sh.idun = true;
+        let mut cache = HighlightCache::new();
+        cache.ensure_window(&sh, line_at(&lines), n, 0, 5, Language::Rust, 1, 1);
+        cache.reset_parse_counter();
+        sh.palette
+            .set(IdunRole::Variable, parse_idun_color("red").unwrap());
+        cache.ensure_window(&sh, line_at(&lines), n, 0, 5, Language::Rust, 1, 1);
+        assert!(cache.lines_parsed() > 0);
     }
 
     #[test]
