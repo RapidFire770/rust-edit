@@ -359,18 +359,9 @@ pub fn menu_x(name: &str) -> u16 {
         .unwrap_or(0)
 }
 
-fn idun_theme_fg(def: &crate::theme::ColorDef) -> Color {
-    if let crate::theme::ColorDef::Named(name) = def {
-        if let Some(c) = crate::idun::parse_idun_color(name) {
-            return c.color;
-        }
-    }
-    Color::from(def)
-}
-
 fn idun_dropdown_style(theme: &crate::theme::Theme) -> Style {
     Style::default()
-        .fg(idun_theme_fg(&theme.header_fg))
+        .fg(Color::from(&theme.header_fg))
         .bg(Color::Black)
 }
 
@@ -854,8 +845,13 @@ mod tests {
         let mut theme = crate::theme::Theme::idun();
         theme.header_fg = ColorDef::Named("yellow".to_string());
         let style = idun_dropdown_style(&theme);
-        assert_eq!(style.fg, Some(Color::LightYellow));
+        assert_eq!(style.fg, Some(Color::Yellow));
+        assert_eq!(style.bg, Some(Color::Black));
         assert!(style.add_modifier.is_empty());
+
+        theme.header_fg = ColorDef::Named("lightyellow".to_string());
+        let style = idun_dropdown_style(&theme);
+        assert_eq!(style.fg, Some(Color::LightYellow));
     }
 
     #[test]

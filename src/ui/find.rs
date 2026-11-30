@@ -103,7 +103,7 @@ fn idun_find_styles(theme: &crate::theme::Theme) -> (Style, Style, Style) {
 
 fn find_chrome(theme: &crate::theme::Theme, idun: bool) -> Style {
     if idun {
-        Style::default().fg(Color::from(&theme.status_fg))
+        Style::default().fg(Color::from(&theme.editor_fg))
     } else {
         Style::default().bg(Color::Rgb(50, 50, 70)).fg(Color::White)
     }
@@ -263,6 +263,10 @@ mod tests {
         assert_eq!(bar.fg, Some(Color::Cyan));
         assert_eq!(label.fg, Some(Color::Cyan));
         assert_eq!(focused.fg, Some(Color::LightRed));
+
+        let chrome = find_chrome(&theme, true);
+        assert_eq!(chrome.fg, Some(Color::Cyan));
+        assert_ne!(chrome.fg, Some(Color::White));
     }
 
     #[test]
