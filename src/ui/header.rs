@@ -316,7 +316,11 @@ pub fn tools_menu_items(idun: bool) -> Vec<String> {
 
 pub fn settings_menu_items(idun: bool) -> Vec<String> {
     if idun {
-        vec!["Configure...".to_string(), "Help (Ctrl+G)".to_string()]
+        vec![
+            "Configure...".to_string(),
+            "Colors...".to_string(),
+            "Help (Ctrl+G)".to_string(),
+        ]
     } else {
         vec![
             "Configure...".to_string(),
@@ -732,6 +736,10 @@ mod tests {
         assert!(menu_items("Settings", false)
             .iter()
             .any(|item| item.contains("Themes")));
+        assert!(items.iter().any(|item| item == "Colors..."));
+        assert!(!menu_items("Settings", false)
+            .iter()
+            .any(|item| item == "Colors..."));
     }
 
     #[test]

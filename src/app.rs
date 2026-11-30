@@ -5,8 +5,9 @@
 
 use crate::buffer::Buffer;
 use crate::config::Config;
+use crate::config::IdunColors;
 use crate::file_watch::{classify, DiskEvent, FileStamp};
-use crate::idun::{apply_idun_palette, IdunPalette};
+use crate::idun::{apply_idun_palette, IdunPalette, IdunRole};
 use crate::syntax::SyntaxHighlighter;
 use crate::theme::Theme;
 use crate::ui::find::{FindFocus, FindState};
@@ -62,6 +63,11 @@ pub struct App {
     pub configure_row_hover: Option<usize>,
     /// Hovered footer button in the Configure popup (0=Toggle, 1=Close).
     pub configure_button_hover: Option<usize>,
+    // ----- Idun Colors popup -----
+    pub show_idun_colors: bool,
+    pub idun_color_row: usize,
+    pub idun_color_footer: Option<usize>,
+    pub idun_color_snapshot: Option<IdunPalette>,
     // ----- Themes popup -----
     pub show_themes: bool,
     /// Which screen of the Themes popup is active: list or editor.
@@ -244,6 +250,7 @@ pub enum PopupFocus {
     FileDialog,
     Themes,
     Configure,
+    IdunColors,
     Help,
     WordCount,
     Spelling,
@@ -373,6 +380,10 @@ impl App {
             configure_selected: 0,
             configure_row_hover: None,
             configure_button_hover: None,
+            show_idun_colors: false,
+            idun_color_row: 0,
+            idun_color_footer: None,
+            idun_color_snapshot: None,
             show_themes: false,
             themes_mode: crate::ui::popups::themes::ThemesMode::default(),
             themes_selected: 0,
@@ -1520,6 +1531,7 @@ impl App {
     /// a hit and otherwise resumes from the nearest parse checkpoint instead of
     /// rebuilding `HighlightLines` from line 0 on every scroll.
     pub fn refresh_highlight_cache(&mut self, start_line: usize, count: usize) {
+        self.highlighter.palette = self.idun_palette;
         let App {
             highlighter,
             highlight_cache,
@@ -2182,6 +2194,107 @@ impl App {
 
     pub fn close_configure(&mut self) {
         self.show_configure = false;
+    }
+
+    // ----- Idun Colors popup -----
+    pub fn open_idun_colors(&mut self) {
+        if !self.idun || self.popup_is_open() {
+            return;
+        }
+        self.idun_color_snapshot = Some(self.idun_palette);
+        self.idun_color_row = 0;
+        self.idun_color_footer = None;
+        self.show_idun_colors = true;
+        self.close_menu();
+    }
+
+    fn sync_idun_palette(&mut self) {
+        apply_idun_palette(&mut self.theme, &self.idun_palette);
+        self.highlighter.palette = self.idun_palette;
+    }
+
+    pub fn cancel_idun_colors(&mut self) {
+        if let Some(snapshot) = self.idun_color_snapshot.take() {
+            self.idun_palette = snapshot;
+            self.sync_idun_palette();
+        }
+        self.show_idun_colors = false;
+    }
+
+    pub fn reset_idun_colors(&mut self) {
+        self.idun_palette = IdunPalette::builtin();
+        self.sync_idun_palette();
+    }
+
+    pub fn save_idun_colors(&mut self) {
+        self.config.idun_colors = IdunColors::from_palette(self.idun_palette);
+        self.config.save();
+        self.idun_color_snapshot = None;
+        self.show_idun_colors = false;
+    }
+
+    pub fn idun_colors_key(&mut self, code: crossterm::event::KeyCode) {
+        use crate::ui::popups::idun_colors::{footer_labels, ROLE_ROWS};
+        use crossterm::event::KeyCode;
+
+        match code {
+            KeyCode::Esc => self.cancel_idun_colors(),
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.idun_color_footer = if self.idun_color_footer.is_some() {
+                    None
+                } else {
+                    Some(0)
+                };
+            }
+            KeyCode::Enter => match self.idun_color_footer {
+                None => {}
+                Some(0) => self.save_idun_colors(),
+                Some(1) => self.reset_idun_colors(),
+                Some(2) => self.cancel_idun_colors(),
+                Some(_) => {}
+            },
+            KeyCode::Char('j') | KeyCode::Down => {
+                if self.idun_color_footer.is_some() {
+                    let i = self.idun_color_footer.unwrap();
+                    self.idun_color_footer = Some((i + 1).rem_euclid(footer_labels().len()));
+                } else {
+                    self.idun_color_row = (self.idun_color_row + 1) % ROLE_ROWS;
+                }
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                if self.idun_color_footer.is_some() {
+                    let i = self.idun_color_footer.unwrap();
+                    self.idun_color_footer =
+                        Some((i as i32 - 1).rem_euclid(footer_labels().len() as i32) as usize);
+                } else {
+                    self.idun_color_row = if self.idun_color_row == 0 {
+                        ROLE_ROWS - 1
+                    } else {
+                        self.idun_color_row - 1
+                    };
+                }
+            }
+            KeyCode::Left => {
+                if let Some(i) = self.idun_color_footer {
+                    self.idun_color_footer =
+                        Some((i as i32 - 1).rem_euclid(footer_labels().len() as i32) as usize);
+                } else {
+                    let role = IdunRole::ALL[self.idun_color_row];
+                    self.idun_palette.cycle(role, -1);
+                    self.sync_idun_palette();
+                }
+            }
+            KeyCode::Right => {
+                if let Some(i) = self.idun_color_footer {
+                    self.idun_color_footer = Some((i + 1).rem_euclid(footer_labels().len()));
+                } else {
+                    let role = IdunRole::ALL[self.idun_color_row];
+                    self.idun_palette.cycle(role, 1);
+                    self.sync_idun_palette();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Number of editable rows in the Configure popup. Kept in sync with
@@ -3044,6 +3157,8 @@ impl App {
             Some(PopupFocus::FileDialog)
         } else if self.show_themes {
             Some(PopupFocus::Themes)
+        } else if self.show_idun_colors {
+            Some(PopupFocus::IdunColors)
         } else if self.show_configure {
             Some(PopupFocus::Configure)
         } else if self.dictionary.is_some() {
@@ -6852,5 +6967,95 @@ mod tests {
             "foo\nBar\n"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn idun_colors_left_changes_one_row_and_wraps() {
+        use crate::idun::{parse_idun_color, IdunRole};
+        use crossterm::event::KeyCode;
+
+        let mut app = App::new(&[], true);
+        app.open_idun_colors();
+        assert!(app.show_idun_colors);
+        app.idun_color_row = IdunRole::Comment as usize;
+        app.idun_colors_key(KeyCode::Left);
+        assert_eq!(app.idun_palette.get(IdunRole::Comment).label, "light blue");
+        assert_eq!(app.idun_palette.get(IdunRole::Text).label, "green");
+        app.idun_colors_key(KeyCode::Right);
+        assert_eq!(app.idun_palette.get(IdunRole::Comment).label, "blue");
+        app.idun_palette
+            .set(IdunRole::Text, parse_idun_color("white").unwrap());
+        app.idun_color_row = IdunRole::Text as usize;
+        app.idun_colors_key(KeyCode::Left);
+        assert_eq!(app.idun_palette.get(IdunRole::Text).label, "purple");
+    }
+
+    #[test]
+    fn idun_colors_reset_does_not_write_and_esc_restores_the_open_palette() {
+        use crate::config::IdunColors;
+        use crate::idun::{parse_idun_color, IdunRole};
+        use crossterm::event::KeyCode;
+
+        let mut app = App::new(&[], true);
+        app.idun_palette
+            .set(IdunRole::Text, parse_idun_color("yellow").unwrap());
+        app.config.idun_colors = IdunColors::from_palette(app.idun_palette);
+        app.open_idun_colors();
+        app.idun_colors_key(KeyCode::Right);
+        assert_ne!(app.idun_palette.get(IdunRole::Text).label, "yellow");
+        app.idun_color_footer = Some(1);
+        app.idun_colors_key(KeyCode::Enter);
+        assert_eq!(app.idun_palette.get(IdunRole::Text).label, "green");
+        assert!(app.show_idun_colors);
+        assert_eq!(app.config.idun_colors.text, "yellow");
+        app.idun_colors_key(KeyCode::Esc);
+        assert!(!app.show_idun_colors);
+        assert_eq!(app.idun_palette.get(IdunRole::Text).label, "yellow");
+    }
+
+    #[test]
+    fn idun_colors_save_sets_the_in_memory_table_and_leaves_the_theme_key() {
+        use crossterm::event::KeyCode;
+
+        let mut app = App::new(&[], true);
+        let theme = app.config.theme.clone();
+        app.open_idun_colors();
+        app.idun_colors_key(KeyCode::Right);
+        app.idun_color_footer = Some(0);
+        app.idun_colors_key(KeyCode::Enter);
+        assert!(!app.show_idun_colors);
+        assert_eq!(app.config.idun_colors.text, "light blue");
+        assert_eq!(app.config.theme, theme);
+        let raw = toml::to_string(&app.config.idun_colors).unwrap();
+        assert!(raw.contains("text = \"light blue\""));
+    }
+
+    #[test]
+    fn quitting_does_not_write_idun_colors() {
+        use crossterm::event::KeyCode;
+
+        let mut app = App::new(&[], true);
+        app.open_idun_colors();
+        app.idun_colors_key(KeyCode::Right);
+        app.request_quit();
+        assert_eq!(app.config.idun_colors.text, "green");
+        assert!(app.show_idun_colors);
+    }
+
+    #[test]
+    fn idun_colors_enter_on_a_row_does_not_close() {
+        use crossterm::event::KeyCode;
+
+        let mut app = App::new(&[], true);
+        app.open_idun_colors();
+        app.idun_colors_key(KeyCode::Enter);
+        assert!(app.show_idun_colors);
+    }
+
+    #[test]
+    fn normal_terminal_does_not_open_idun_colors() {
+        let mut app = App::new(&[], false);
+        app.open_idun_colors();
+        assert!(!app.show_idun_colors);
     }
 }

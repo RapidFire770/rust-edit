@@ -225,6 +225,7 @@ fn idun_help_rows() -> &'static [Row<'static>] {
         ("Ctrl+J / Ctrl+K", "Dedent, toggle comment"),
         ("Buttons", "Left/Right/Tab, then Enter"),
         ("Save As, lists, spelling", "On the File or Tools menu"),
+        ("Colors", "Settings. Recolor text and the UI"),
         ("F1-F8 and Alt", "Do not arrive"),
     ]
 }
@@ -737,6 +738,7 @@ mod tests {
             "Ctrl+J / Ctrl+K",
             "Buttons",
             "Save As, lists, spelling",
+            "Colors",
             "F1-F8 and Alt",
         ] {
             let found = text[at..]
@@ -767,6 +769,14 @@ mod tests {
             .iter()
             .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
             .collect()
+    }
+
+    #[test]
+    fn idun_help_lists_colors() {
+        let rows = idun_help_rows();
+        assert!(rows.iter().any(|(key, desc)| {
+            *key == "Colors" && *desc == "Settings. Recolor text and the UI"
+        }));
     }
 
     #[test]

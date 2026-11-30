@@ -484,6 +484,24 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                 let idx = app.configure_selected.min(popups::configure::ROW_COUNT - 1);
                 (popup.x + 1, rows[idx])
             }
+            PopupFocus::IdunColors => {
+                let popup = popups::idun_colors::colors_rect(area);
+                if let Some(i) = app.idun_color_footer {
+                    idun_button_mark(
+                        popup.x + 1,
+                        &popups::idun_colors::footer_labels(),
+                        i,
+                        popups::idun_colors::footer_y(popup),
+                    )
+                } else {
+                    let visible = popups::idun_colors::visible_roles(popup);
+                    let scroll = popups::idun_colors::role_scroll(app.idun_color_row, visible);
+                    (
+                        popup.x + 1,
+                        popups::idun_colors::role_y(popup, app.idun_color_row, scroll),
+                    )
+                }
+            }
             PopupFocus::Spelling => {
                 let state = app.spelling.as_ref().expect("spelling open");
                 let popup = popups::spelling::spelling_rect(area, &state.suggestions, true);
@@ -576,6 +594,7 @@ fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
     if app.show_help
         || app.show_word_count
         || app.show_configure
+        || app.show_idun_colors
         || app.show_themes
         || app.show_file_dialog
         || app.show_file_browser
@@ -1096,6 +1115,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 PopupFocus::FileDialog => handle_file_dialog_key(key.code, app),
                                 PopupFocus::Help => handle_help_key(key.code, app),
                                 PopupFocus::Configure => handle_configure_key(key.code, app),
+                                PopupFocus::IdunColors => app.idun_colors_key(key.code),
                                 PopupFocus::Themes => handle_themes_key(key.code, app),
                                 PopupFocus::WordCount => handle_word_count_key(key.code, app),
                                 PopupFocus::Spelling => handle_spelling_key(key.code, app),
@@ -1515,6 +1535,7 @@ fn paste_into_popup(app: &mut App, focus: PopupFocus, text: &str) {
         | PopupFocus::ProjectFolder
         | PopupFocus::Help
         | PopupFocus::Configure
+        | PopupFocus::IdunColors
         | PopupFocus::WordCount
         | PopupFocus::Spelling => {}
     }
@@ -1745,7 +1766,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
         Some(PopupFocus::Themes) => {
             themes_popup_handle_hover(app, (x as usize, y as usize), (tw, th));
         }
-        Some(PopupFocus::Help | PopupFocus::WordCount) => {}
+        Some(PopupFocus::Help | PopupFocus::WordCount | PopupFocus::IdunColors) => {}
         Some(PopupFocus::Spelling) => {
             let suggestions = app
                 .spelling
@@ -2152,6 +2173,7 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
                         PopupFocus::FileBrowser => handle_file_browser_click(x, y, app),
                         PopupFocus::FileDialog => handle_file_dialog_click(x, y, app),
                         PopupFocus::Configure => handle_configure_click(x, y, app),
+                        PopupFocus::IdunColors => {}
                         PopupFocus::Themes => {
                             themes_popup_handle_click(app, (x, y), &mut skip_editor)
                         }
@@ -3732,6 +3754,7 @@ fn any_modal_open(app: &App) -> bool {
     app.show_help
         || app.show_word_count
         || app.show_configure
+        || app.show_idun_colors
         || app.show_themes
         || app.show_file_dialog
         || app.show_file_browser
@@ -3840,6 +3863,7 @@ fn handle_menu_action(app: &mut App) {
         "Function List" => app.toggle_symbol_list(crate::ui::side_panel::PanelKind::Functions),
         "Variables List" => app.toggle_symbol_list(crate::ui::side_panel::PanelKind::Variables),
         "Configure" => app.open_configure(),
+        "Colors" => app.open_idun_colors(),
         "Themes" => app.open_themes(),
         "Help" => app.open_help(),
         _ => {}
@@ -4207,6 +4231,10 @@ fn ui(f: &mut Frame, app: &mut App) {
 
     if app.show_configure {
         popups::configure::render(f, area, app.current_theme(), app);
+    }
+
+    if app.show_idun_colors {
+        popups::idun_colors::render(f, area, app);
     }
 
     if app.spelling.is_some() {
