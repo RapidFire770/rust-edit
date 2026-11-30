@@ -272,12 +272,12 @@ impl<'a> ButtonRow<'a> {
 /// Idun (C64) dialog footer: `>` replaces the space before the selected label.
 /// Spacing matches [`ButtonRow::render`] / [`ButtonRow::button_x_ranges`].
 pub fn idun_button_line(labels: &[&str], selected: Option<usize>, theme: &Theme) -> Line<'static> {
-    let white = Style::default().fg(Color::White);
+    let accent = Style::default().fg(Color::from(&theme.accent));
     let dim = Style::default().fg(Color::from(&theme.editor_fg));
 
     let mut spans: Vec<Span<'static>> = Vec::new();
     let lead = if selected == Some(0) {
-        vec![Span::raw(" "), Span::styled(">", white)]
+        vec![Span::raw(" "), Span::styled(">", accent)]
     } else {
         vec![Span::raw("  ")]
     };
@@ -287,12 +287,12 @@ pub fn idun_button_line(labels: &[&str], selected: Option<usize>, theme: &Theme)
         if i > 0 {
             if selected == Some(i) {
                 spans.push(Span::raw("  "));
-                spans.push(Span::styled(">", white));
+                spans.push(Span::styled(">", accent));
             } else {
                 spans.push(Span::raw("   "));
             }
         }
-        let style = if selected == Some(i) { white } else { dim };
+        let style = if selected == Some(i) { accent } else { dim };
         spans.push(Span::styled((*label).to_string(), style));
     }
     Line::from(spans)
@@ -355,7 +355,8 @@ mod tests {
 #[cfg(test)]
 mod button_row_tests {
     use super::*;
-    use crate::theme::Theme;
+    use crate::theme::{ColorDef, Theme};
+    use ratatui::style::Color;
 
     #[test]
     fn button_row_creation_and_default_selection() {
@@ -402,6 +403,23 @@ mod button_row_tests {
         let mut row = ButtonRow::new(&["[ A ]", "[ B ]", "[ C ]"], &[true, false, false]);
         row.set_hover(Some(1));
         let _line = row.render(&Theme::dark_red());
+    }
+
+    #[test]
+    fn idun_button_line_uses_accent_and_editor_fg_without_bold() {
+        let mut theme = Theme::idun();
+        theme.accent = ColorDef::Named("lightred".to_string());
+        theme.editor_fg = ColorDef::Named("cyan".to_string());
+        let line = idun_button_line(&["[ Save ]", "[ Cancel ]"], Some(0), &theme);
+        let save = line.spans.iter().find(|s| s.content == "[ Save ]").unwrap();
+        let cancel = line
+            .spans
+            .iter()
+            .find(|s| s.content == "[ Cancel ]")
+            .unwrap();
+        assert_eq!(save.style.fg, Some(Color::LightRed));
+        assert_eq!(cancel.style.fg, Some(Color::Cyan));
+        assert!(save.style.add_modifier.is_empty());
     }
 
     #[test]

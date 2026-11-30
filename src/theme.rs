@@ -408,10 +408,13 @@ impl Theme {
 
     /// Get header style (bg + fg).
     pub fn header_style(&self) -> Style {
-        Style::default()
+        let mut style = Style::default()
             .bg(Color::from(&self.header_bg))
-            .fg(Color::from(&self.header_fg))
-            .add_modifier(Modifier::BOLD)
+            .fg(Color::from(&self.header_fg));
+        if self.name != "idun" {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        style
     }
 
     pub fn editor_bg_style(&self) -> Style {
@@ -432,7 +435,7 @@ impl Theme {
 
     pub fn selection_style(&self) -> Style {
         if self.name == "idun" {
-            Style::default().fg(Color::White)
+            Style::default().fg(Color::from(&self.selection_bg))
         } else {
             Style::default().bg(Color::from(&self.selection_bg))
         }
@@ -445,7 +448,7 @@ impl Theme {
     /// Style for the cursor (block/reverse style). Uses cursor_fg as the highlight color.
     pub fn cursor_style(&self) -> Style {
         if self.name == "idun" {
-            Style::default().fg(Color::White)
+            Style::default().fg(Color::from(&self.cursor_fg))
         } else {
             Style::default()
                 .bg(Color::from(&self.cursor_fg))
@@ -551,6 +554,19 @@ mod tests {
         assert!(ColorDef::parse_input("#zzz").is_err());
         assert!(ColorDef::parse_input("#12345").is_err());
         assert!(ColorDef::parse_input("purplish").is_err());
+    }
+
+    #[test]
+    fn idun_header_is_not_bold_and_selection_follows_the_field() {
+        let theme = Theme::idun();
+        let header = theme.header_style();
+        assert!(header.add_modifier.is_empty());
+        let mut theme = theme;
+        theme.selection_bg = ColorDef::Named("lightred".to_string());
+        theme.cursor_fg = ColorDef::Named("lightred".to_string());
+        assert_eq!(theme.selection_style().fg, Some(Color::LightRed));
+        assert_eq!(theme.cursor_style().fg, Some(Color::LightRed));
+        assert!(theme.cursor_style().add_modifier.is_empty());
     }
 
     #[test]

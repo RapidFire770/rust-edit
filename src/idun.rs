@@ -370,6 +370,48 @@ impl IdunPalette {
     }
 }
 
+#[allow(dead_code)]
+pub fn apply_idun_palette(theme: &mut crate::theme::Theme, palette: &IdunPalette) {
+    let named = |role: IdunRole| color_def(palette.get(role).color);
+    theme.editor_fg = named(IdunRole::Chrome);
+    theme.header_fg = named(IdunRole::Menu);
+    theme.status_fg = named(IdunRole::Status);
+    theme.line_number_fg = named(IdunRole::LineNumber);
+    let selection = named(IdunRole::Selection);
+    theme.accent = selection.clone();
+    theme.selection_bg = selection.clone();
+    theme.cursor_fg = selection;
+    theme.spell_error = named(IdunRole::Spelling);
+    theme.keyword = named(IdunRole::Keyword);
+    theme.type_name = named(IdunRole::Type);
+    theme.string = named(IdunRole::String);
+    theme.number = named(IdunRole::Number);
+    theme.comment = named(IdunRole::Comment);
+    theme.function = named(IdunRole::Function);
+}
+
+fn color_def(color: Color) -> crate::theme::ColorDef {
+    let name = match color {
+        Color::White => "white",
+        Color::Gray => "gray",
+        Color::Cyan => "cyan",
+        Color::DarkGray => "darkgray",
+        Color::LightGreen => "lightgreen",
+        Color::Green => "green",
+        Color::LightBlue => "lightblue",
+        Color::Blue => "blue",
+        Color::LightCyan => "lightcyan",
+        Color::LightYellow => "lightyellow",
+        Color::Yellow => "yellow",
+        Color::Magenta => "magenta",
+        Color::LightRed => "lightred",
+        Color::Red => "red",
+        Color::LightMagenta => "lightmagenta",
+        _ => "green",
+    };
+    crate::theme::ColorDef::Named(name.to_string())
+}
+
 pub fn write_cells<'a, W, I>(writer: &mut W, cells: I) -> io::Result<()>
 where
     W: Write,
@@ -748,6 +790,24 @@ mod tests {
         let before = stepped.syntax_key();
         stepped.set(IdunRole::Text, parse_idun_color("yellow").unwrap());
         assert_ne!(before, stepped.syntax_key());
+    }
+
+    #[test]
+    fn apply_idun_palette_maps_roles_onto_theme_fields() {
+        use super::{apply_idun_palette, parse_idun_color, IdunPalette, IdunRole};
+        use crate::theme::Theme;
+        use ratatui::style::Color;
+        let mut theme = Theme::idun();
+        let mut palette = IdunPalette::builtin();
+        palette.set(IdunRole::Chrome, parse_idun_color("cyan").unwrap());
+        palette.set(IdunRole::Menu, parse_idun_color("yellow").unwrap());
+        palette.set(IdunRole::Text, parse_idun_color("red").unwrap());
+        palette.set(IdunRole::Selection, parse_idun_color("light red").unwrap());
+        apply_idun_palette(&mut theme, &palette);
+        assert_eq!(Color::from(&theme.editor_fg), Color::LightCyan);
+        assert_eq!(Color::from(&theme.header_fg), Color::LightYellow);
+        assert_eq!(Color::from(&theme.accent), Color::LightRed);
+        assert_eq!(Color::from(&theme.keyword), Color::LightGreen);
     }
 
     #[test]
