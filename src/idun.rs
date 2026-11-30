@@ -174,7 +174,7 @@ use crossterm::{execute, queue};
 use ratatui::backend::{Backend, ClearType, WindowSize};
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 
 pub fn classic_fg(color: Color) -> &'static str {
     match color {
@@ -196,6 +196,177 @@ pub fn classic_fg(color: Color) -> &'static str {
         Color::LightCyan => "96",
         Color::White => "97",
         Color::Rgb(_, _, _) | Color::Indexed(_) => "32",
+    }
+}
+
+// Colors-screen wiring uses these in a follow-up task; unit tests cover them today.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdunColor {
+    pub label: &'static str,
+    pub color: Color,
+    pub index: u8,
+}
+
+#[allow(dead_code)]
+const fn idun_color(index: u8, label: &'static str, color: Color) -> IdunColor {
+    IdunColor {
+        label,
+        color,
+        index,
+    }
+}
+
+#[allow(dead_code)]
+pub const IDUN_COLORS: [IdunColor; 15] = [
+    idun_color(0, "white", Color::White),
+    idun_color(1, "light grey", Color::Gray),
+    idun_color(2, "grey", Color::Cyan),
+    idun_color(3, "dark grey", Color::DarkGray),
+    idun_color(4, "light green", Color::LightGreen),
+    idun_color(5, "green", Color::Green),
+    idun_color(6, "light blue", Color::LightBlue),
+    idun_color(7, "blue", Color::Blue),
+    idun_color(8, "cyan", Color::LightCyan),
+    idun_color(9, "yellow", Color::LightYellow),
+    idun_color(10, "brown", Color::Yellow),
+    idun_color(11, "orange", Color::Magenta),
+    idun_color(12, "light red", Color::LightRed),
+    idun_color(13, "red", Color::Red),
+    idun_color(14, "purple", Color::LightMagenta),
+];
+
+#[allow(dead_code)]
+pub fn parse_idun_color(name: &str) -> Option<IdunColor> {
+    let key = name.trim().to_ascii_lowercase();
+    IDUN_COLORS.iter().copied().find(|c| c.label == key)
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum IdunRole {
+    Text = 0,
+    Comment,
+    Variable,
+    Function,
+    Keyword,
+    Type,
+    String,
+    Number,
+    Spelling,
+    LineNumber,
+    Status,
+    Menu,
+    Selection,
+    Chrome,
+}
+
+#[allow(dead_code)]
+impl IdunRole {
+    pub const ALL: [IdunRole; 14] = [
+        IdunRole::Text,
+        IdunRole::Comment,
+        IdunRole::Variable,
+        IdunRole::Function,
+        IdunRole::Keyword,
+        IdunRole::Type,
+        IdunRole::String,
+        IdunRole::Number,
+        IdunRole::Spelling,
+        IdunRole::LineNumber,
+        IdunRole::Status,
+        IdunRole::Menu,
+        IdunRole::Selection,
+        IdunRole::Chrome,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            IdunRole::Text => "Text",
+            IdunRole::Comment => "Comment",
+            IdunRole::Variable => "Variable",
+            IdunRole::Function => "Function",
+            IdunRole::Keyword => "Keyword",
+            IdunRole::Type => "Type",
+            IdunRole::String => "String",
+            IdunRole::Number => "Number",
+            IdunRole::Spelling => "Spelling",
+            IdunRole::LineNumber => "Line number",
+            IdunRole::Status => "Status",
+            IdunRole::Menu => "Menu",
+            IdunRole::Selection => "Selection",
+            IdunRole::Chrome => "Chrome",
+        }
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdunPalette {
+    roles: [IdunColor; 14],
+}
+
+#[allow(dead_code)]
+impl IdunPalette {
+    pub fn builtin() -> Self {
+        let pick = |label: &str| parse_idun_color(label).expect("builtin idun color");
+        Self {
+            roles: [
+                pick("green"),
+                pick("blue"),
+                pick("yellow"),
+                pick("light green"),
+                pick("light green"),
+                pick("light green"),
+                pick("grey"),
+                pick("grey"),
+                pick("light red"),
+                pick("green"),
+                pick("white"),
+                pick("white"),
+                pick("white"),
+                pick("green"),
+            ],
+        }
+    }
+
+    pub fn get(self, role: IdunRole) -> IdunColor {
+        self.roles[role as usize]
+    }
+
+    pub fn set(&mut self, role: IdunRole, color: IdunColor) {
+        self.roles[role as usize] = color;
+    }
+
+    pub fn style(self, role: IdunRole) -> Style {
+        Style::default().fg(self.get(role).color)
+    }
+
+    pub fn cycle(&mut self, role: IdunRole, delta: i32) {
+        let current = self.get(role).index as i32;
+        let n = IDUN_COLORS.len() as i32;
+        let next = (current + delta).rem_euclid(n) as usize;
+        self.set(role, IDUN_COLORS[next]);
+    }
+
+    /// Eight syntax roles, 4 bits each. UI roles are paint-time and stay out.
+    pub fn syntax_key(self) -> u64 {
+        const SYNTAX: [IdunRole; 8] = [
+            IdunRole::Text,
+            IdunRole::Comment,
+            IdunRole::Variable,
+            IdunRole::Function,
+            IdunRole::Keyword,
+            IdunRole::Type,
+            IdunRole::String,
+            IdunRole::Number,
+        ];
+        let mut key = 0u64;
+        for (i, role) in SYNTAX.iter().enumerate() {
+            key |= u64::from(self.get(*role).index) << (i * 4);
+        }
+        key
     }
 }
 
@@ -514,6 +685,69 @@ mod tests {
             chord(KeyCode::Char('r'), KeyModifiers::CONTROL),
             Some(Chord::NextTab)
         );
+    }
+
+    #[test]
+    fn idun_colors_match_classic_fg_and_skip_black() {
+        use super::{classic_fg, parse_idun_color, IDUN_COLORS};
+        use ratatui::style::Color;
+        assert_eq!(IDUN_COLORS.len(), 15);
+        assert!(IDUN_COLORS.iter().all(|c| c.color != Color::Black));
+        let expected = [
+            ("white", "97", Color::White),
+            ("light grey", "37", Color::Gray),
+            ("grey", "36", Color::Cyan),
+            ("dark grey", "90", Color::DarkGray),
+            ("light green", "92", Color::LightGreen),
+            ("green", "32", Color::Green),
+            ("light blue", "94", Color::LightBlue),
+            ("blue", "34", Color::Blue),
+            ("cyan", "96", Color::LightCyan),
+            ("yellow", "93", Color::LightYellow),
+            ("brown", "33", Color::Yellow),
+            ("orange", "35", Color::Magenta),
+            ("light red", "91", Color::LightRed),
+            ("red", "31", Color::Red),
+            ("purple", "95", Color::LightMagenta),
+        ];
+        for (i, (label, sgr, color)) in expected.iter().enumerate() {
+            assert_eq!(IDUN_COLORS[i].label, *label);
+            assert_eq!(IDUN_COLORS[i].color, *color);
+            assert_eq!(classic_fg(IDUN_COLORS[i].color), *sgr);
+            assert_eq!(parse_idun_color(label), Some(IDUN_COLORS[i]));
+        }
+        assert_eq!(parse_idun_color("  Light Grey "), Some(IDUN_COLORS[1]));
+        assert_eq!(parse_idun_color("light_grey"), None);
+        assert_eq!(parse_idun_color("black"), None);
+    }
+
+    #[test]
+    fn palette_defaults_cycle_and_do_not_use_bold() {
+        use super::{parse_idun_color, IdunPalette, IdunRole};
+        use ratatui::style::{Color, Modifier};
+        let palette = IdunPalette::builtin();
+        assert_eq!(palette.get(IdunRole::Text).label, "green");
+        assert_eq!(palette.get(IdunRole::Comment).label, "blue");
+        assert_eq!(palette.get(IdunRole::Variable).label, "yellow");
+        assert_eq!(palette.get(IdunRole::Function).label, "light green");
+        assert_eq!(palette.get(IdunRole::String).label, "grey");
+        assert_eq!(palette.get(IdunRole::Spelling).label, "light red");
+        assert_eq!(palette.get(IdunRole::Menu).label, "white");
+        assert_eq!(palette.get(IdunRole::Chrome).label, "green");
+        let style = palette.style(IdunRole::Keyword);
+        assert_eq!(style.fg, Some(Color::LightGreen));
+        assert!(style.bg.is_none());
+        assert!(style.add_modifier.is_empty());
+        assert!(!style.add_modifier.contains(Modifier::BOLD));
+        let mut stepped = palette;
+        stepped.set(IdunRole::Text, parse_idun_color("white").unwrap());
+        stepped.cycle(IdunRole::Text, -1);
+        assert_eq!(stepped.get(IdunRole::Text).label, "purple");
+        stepped.cycle(IdunRole::Text, 1);
+        assert_eq!(stepped.get(IdunRole::Text).label, "white");
+        let before = stepped.syntax_key();
+        stepped.set(IdunRole::Text, parse_idun_color("yellow").unwrap());
+        assert_ne!(before, stepped.syntax_key());
     }
 
     #[test]
