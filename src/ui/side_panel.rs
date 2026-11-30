@@ -250,10 +250,10 @@ pub fn split_editor_band(
     area: Rect,
     left_cols: Option<u16>,
     right_cols: Option<u16>,
-    find_open: bool,
+    find_rows: u16,
 ) -> SideSplit {
-    let (body, find) = if find_open {
-        let (body, find_area) = super::layout::editor_with_find_layout(area);
+    let (body, find) = if find_rows > 0 {
+        let (body, find_area) = super::layout::editor_with_find_layout(area, find_rows);
         (body, Some(find_area))
     } else {
         (area, None)
@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn both_panels_on_80_leave_32_for_the_editor() {
-        let split = split_editor_band(band(80, 10), Some(PANEL_COLS), Some(PANEL_COLS), false);
+        let split = split_editor_band(band(80, 10), Some(PANEL_COLS), Some(PANEL_COLS), 0);
         assert_eq!(split.left, Some(Rect::new(0, 0, 24, 10)));
         assert_eq!(split.editor, Rect::new(24, 0, 32, 10));
         assert_eq!(split.right, Some(Rect::new(56, 0, 24, 10)));
@@ -671,7 +671,7 @@ mod tests {
 
     #[test]
     fn find_bar_stays_full_width_under_the_panels() {
-        let split = split_editor_band(band(80, 10), Some(PANEL_COLS), Some(PANEL_COLS), true);
+        let split = split_editor_band(band(80, 10), Some(PANEL_COLS), Some(PANEL_COLS), 1);
         assert_eq!(split.find, Some(Rect::new(0, 9, 80, 1)));
         assert_eq!(split.left.unwrap().height, 9);
         assert_eq!(split.editor, Rect::new(24, 0, 32, 9));
@@ -679,13 +679,22 @@ mod tests {
     }
 
     #[test]
+    fn idun_find_bar_is_two_rows_under_the_editor() {
+        let split = split_editor_band(band(80, 10), None, None, 2);
+        assert_eq!(split.find, Some(Rect::new(0, 8, 80, 2)));
+        assert_eq!(split.editor, Rect::new(0, 0, 80, 8));
+        assert_eq!(split.left, None);
+        assert_eq!(split.right, None);
+    }
+
+    #[test]
     fn one_panel_takes_its_side_only() {
-        let left = split_editor_band(band(80, 10), Some(PANEL_COLS), None, false);
+        let left = split_editor_band(band(80, 10), Some(PANEL_COLS), None, 0);
         assert_eq!(left.left, Some(Rect::new(0, 0, 24, 10)));
         assert_eq!(left.editor, Rect::new(24, 0, 56, 10));
         assert_eq!(left.right, None);
 
-        let right = split_editor_band(band(80, 10), None, Some(PANEL_COLS), false);
+        let right = split_editor_band(band(80, 10), None, Some(PANEL_COLS), 0);
         assert_eq!(right.left, None);
         assert_eq!(right.editor, Rect::new(0, 0, 56, 10));
         assert_eq!(right.right, Some(Rect::new(56, 0, 24, 10)));
@@ -748,17 +757,12 @@ mod tests {
 
     #[test]
     fn project_panel_is_36_columns_and_blocks_a_second_panel_on_80() {
-        let split = split_editor_band(band(80, 10), Some(PROJECT_PANEL_COLS), None, false);
+        let split = split_editor_band(band(80, 10), Some(PROJECT_PANEL_COLS), None, 0);
         assert_eq!(split.left.unwrap().width, 36);
         assert_eq!(split.editor.x, 36);
         assert_eq!(split.right, None);
 
-        let wide = split_editor_band(
-            band(100, 10),
-            Some(PROJECT_PANEL_COLS),
-            Some(PANEL_COLS),
-            false,
-        );
+        let wide = split_editor_band(band(100, 10), Some(PROJECT_PANEL_COLS), Some(PANEL_COLS), 0);
         assert_eq!(wide.left.unwrap().width, 36);
         assert_eq!(wide.right.unwrap().width, 24);
         assert_eq!(wide.editor.width, 40);
@@ -923,7 +927,7 @@ mod tests {
 
     #[test]
     fn split_uses_the_painted_column_counts() {
-        let split = split_editor_band(band(80, 10), Some(30), Some(24), false);
+        let split = split_editor_band(band(80, 10), Some(30), Some(24), 0);
         assert_eq!(split.left.unwrap().width, 30);
         assert_eq!(split.right.unwrap().width, 24);
         assert_eq!(split.editor.width, 26);

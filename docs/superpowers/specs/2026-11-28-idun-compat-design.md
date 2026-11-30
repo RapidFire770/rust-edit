@@ -23,7 +23,7 @@ The Commodore session that was open (`pts/2`, `bash --rcfile ~/.newshell`) had:
 
 `idunrc.toml` lists 27 lines under `[vdc]`. That number is the C128 display. This C64 session is 24 rows. The size comes from the pty at runtime. The mode does not hard-code 24, and it does not look at the hostname. An SSH login from a PC does not receive `TERM=vt100`.
 
-A cyan window bar sits above the 24 rows. It shows the program name, a memory figure, and the clock. The editor cannot draw there. The 24 rows are the whole application area. One menu row and one status row leave 22 rows for the text, 21 while Find is open.
+A cyan window bar sits above the 24 rows. It shows the program name, a memory figure, and the clock. The editor cannot draw there. The 24 rows are the whole application area. One menu row and one status row leave 22 rows for the text, 20 while Find is open.
 
 `ls` on that screen paints file names green and directory names blue on black. ANSI foreground color works. The cartridge font is `CHRSET-STANDARD`. `~` draws as a solid block. `^` is the unshifted `↑` key next to RESTORE, and it draws correctly. `{ } [ ] | \ _` and the backtick survived a typed echo. The cursor is a solid green block.
 
@@ -139,7 +139,7 @@ Cursor-hide is ignored. A menu or popup parks the hardware cursor on the `>` of 
 
 The menu row stays one row tall. Its labels fit an 80-column header today (`MENU_BLOCK_COLS` 34 plus three tabs). In this mode the labels that name an Alt chord or a function key name the chord from the table above instead. Dropdown text stays inside 34 columns and uses ASCII.
 
-Find stays a single row under the text. Its hint fits in 80 ASCII columns.
+Find is two rows under the text. The first row is the query, the replacement, and `| N matches`. The second row is `[c]case [x]regex [w]word` and the hint `Tab: field  n/N: move  r: replace  Esc: close`. An active option is the uppercase letter in the selection color. Both rows fit in 80 ASCII columns. Below 72 columns the hint is left off so the options stay.
 
 These screens occupy the whole terminal, including the menu and status rows, and close with Esc:
 

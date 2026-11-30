@@ -4156,12 +4156,17 @@ fn ui(f: &mut Frame, app: &mut App) {
         app.panel_widths,
         chunks[1].width,
     );
-    let sides = crate::ui::side_panel::split_editor_band(
-        chunks[1],
-        left_cols,
-        right_cols,
-        app.is_find_active(),
-    );
+    let find_rows = if app.is_find_active() {
+        if app.idun {
+            2
+        } else {
+            1
+        }
+    } else {
+        0
+    };
+    let sides =
+        crate::ui::side_panel::split_editor_band(chunks[1], left_cols, right_cols, find_rows);
 
     // Find is already excluded from `sides.editor`. Text width then drops the
     // gutter and the vertical bar. Panel columns are not part of that rect.

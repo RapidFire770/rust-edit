@@ -22,11 +22,11 @@ pub fn main_layout(area: Rect) -> Vec<Rect> {
         .to_vec()
 }
 
-/// For find bar at bottom (when active).
-pub fn editor_with_find_layout(area: Rect) -> (Rect, Rect) {
+/// Editor band above a find bar of `rows` lines. `rows` is at least 1.
+pub fn editor_with_find_layout(area: Rect, rows: u16) -> (Rect, Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .constraints([Constraint::Min(1), Constraint::Length(rows.max(1))])
         .split(area);
     (chunks[0], chunks[1])
 }
