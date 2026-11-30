@@ -31,10 +31,14 @@ fn header_spans(app: &App, width: u16) -> Vec<Span<'static>> {
     // Menu buttons with a consistent single-space pad on each side and a thin
     // `│` separator between them, so each label reads as its own clickable button.
     let menu_base_style = theme.header_style();
-    let menu_highlight = Style::default()
-        .bg(Color::from(&theme.accent))
-        .fg(Color::from(&theme.header_fg))
-        .add_modifier(Modifier::BOLD);
+    let menu_highlight = if app.idun {
+        idun_header_highlight(theme)
+    } else {
+        Style::default()
+            .bg(Color::from(&theme.accent))
+            .fg(Color::from(&theme.header_fg))
+            .add_modifier(Modifier::BOLD)
+    };
     let sep_style = Style::default()
         .bg(Color::from(&theme.header_bg))
         .fg(Color::from(&theme.header_fg));
@@ -57,10 +61,14 @@ fn header_spans(app: &App, width: u16) -> Vec<Span<'static>> {
 
     // File tabs — consume layout_tab_strip so overflow paints arrows and keeps
     // [+] on-screen. The active tab uses the accent background.
-    let active_tab_style = Style::default()
-        .bg(Color::from(&theme.accent))
-        .fg(Color::from(&theme.header_fg))
-        .add_modifier(Modifier::BOLD);
+    let active_tab_style = if app.idun {
+        idun_header_highlight(theme)
+    } else {
+        Style::default()
+            .bg(Color::from(&theme.accent))
+            .fg(Color::from(&theme.header_fg))
+            .add_modifier(Modifier::BOLD)
+    };
     let inactive_tab_style = menu_base_style;
     let dim_arrow_style = menu_base_style.add_modifier(Modifier::DIM);
 
@@ -363,10 +371,14 @@ pub fn menu_x(name: &str) -> u16 {
         .unwrap_or(0)
 }
 
-fn idun_dropdown_style(theme: &crate::theme::Theme) -> Style {
+fn idun_header_highlight(theme: &crate::theme::Theme) -> Style {
     Style::default()
         .fg(Color::from(&theme.header_fg))
         .bg(Color::Black)
+}
+
+fn idun_dropdown_style(theme: &crate::theme::Theme) -> Style {
+    idun_header_highlight(theme)
 }
 
 /// Render a dropdown popup for a menu.
@@ -860,6 +872,25 @@ mod tests {
         theme.header_fg = ColorDef::Named("lightyellow".to_string());
         let style = idun_dropdown_style(&theme);
         assert_eq!(style.fg, Some(Color::LightYellow));
+    }
+
+    #[test]
+    fn idun_open_menu_and_active_tab_skip_bold() {
+        let mut app = crate::App::new(&[], true);
+        app.active_menu = Some("File".to_string());
+        let spans = super::header_spans(&app, 80);
+        let menu = spans
+            .iter()
+            .find(|s| s.content.as_ref() == " File ")
+            .expect("File menu span");
+        assert_eq!(menu.style.bg, Some(Color::Black));
+        assert!(menu.style.add_modifier.is_empty());
+        let tab = spans
+            .iter()
+            .find(|s| s.content.as_ref().contains("untitled"))
+            .expect("active tab span");
+        assert_eq!(tab.style.bg, Some(Color::Black));
+        assert!(tab.style.add_modifier.is_empty());
     }
 
     #[test]

@@ -88,9 +88,13 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         block = block.border_set(crate::idun::ASCII_BORDER);
     }
 
-    let accent = Style::default()
-        .fg(Color::from(&theme.accent))
-        .add_modifier(Modifier::BOLD);
+    let accent = if app.idun {
+        Style::default().fg(Color::from(&theme.accent))
+    } else {
+        Style::default()
+            .fg(Color::from(&theme.accent))
+            .add_modifier(Modifier::BOLD)
+    };
     let dim = Style::default().fg(Color::from(&theme.editor_fg));
     let dim_italic = Style::default()
         .fg(Color::from(&theme.editor_fg))

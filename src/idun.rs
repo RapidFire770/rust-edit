@@ -199,8 +199,6 @@ pub fn classic_fg(color: Color) -> &'static str {
     }
 }
 
-// Colors-screen wiring uses these in a follow-up task; unit tests cover them today.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IdunColor {
     pub label: &'static str,
@@ -208,7 +206,6 @@ pub struct IdunColor {
     pub index: u8,
 }
 
-#[allow(dead_code)]
 const fn idun_color(index: u8, label: &'static str, color: Color) -> IdunColor {
     IdunColor {
         label,
@@ -217,7 +214,6 @@ const fn idun_color(index: u8, label: &'static str, color: Color) -> IdunColor {
     }
 }
 
-#[allow(dead_code)]
 pub const IDUN_COLORS: [IdunColor; 15] = [
     idun_color(0, "white", Color::White),
     idun_color(1, "light grey", Color::Gray),
@@ -236,13 +232,11 @@ pub const IDUN_COLORS: [IdunColor; 15] = [
     idun_color(14, "purple", Color::LightMagenta),
 ];
 
-#[allow(dead_code)]
 pub fn parse_idun_color(name: &str) -> Option<IdunColor> {
     let key = name.trim().to_ascii_lowercase();
     IDUN_COLORS.iter().copied().find(|c| c.label == key)
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum IdunRole {
@@ -262,7 +256,6 @@ pub enum IdunRole {
     Chrome,
 }
 
-#[allow(dead_code)]
 impl IdunRole {
     pub const ALL: [IdunRole; 14] = [
         IdunRole::Text,
@@ -301,7 +294,6 @@ impl IdunRole {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IdunPalette {
     roles: [IdunColor; 14],
@@ -313,7 +305,6 @@ impl Default for IdunPalette {
     }
 }
 
-#[allow(dead_code)]
 impl IdunPalette {
     pub fn builtin() -> Self {
         let pick = |label: &str| parse_idun_color(label).expect("builtin idun color");
@@ -376,7 +367,6 @@ impl IdunPalette {
     }
 }
 
-#[allow(dead_code)]
 pub fn apply_idun_palette(theme: &mut crate::theme::Theme, palette: &IdunPalette) {
     let named = |role: IdunRole| color_def(palette.get(role).color);
     theme.editor_fg = named(IdunRole::Chrome);

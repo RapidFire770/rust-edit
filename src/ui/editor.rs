@@ -315,7 +315,11 @@ pub fn render_with_highlights(
         lines.push(Line::from(""));
     }
     let editor = Paragraph::new(lines)
-        .style(editor_base_style(false, &crate::idun::IdunPalette::builtin(), theme))
+        .style(editor_base_style(
+            false,
+            &crate::idun::IdunPalette::builtin(),
+            theme,
+        ))
         .block(Block::default().borders(Borders::NONE));
     f.render_widget(editor, area);
 }

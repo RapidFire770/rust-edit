@@ -33,6 +33,8 @@ pub struct App {
     /// C64 / vt100 session. Word wrap and the ANSI theme stay in memory.
     pub idun: bool,
     pub idun_palette: IdunPalette,
+    /// `word_wrap` from disk before Idun forces wrap in session memory.
+    idun_disk_word_wrap: bool,
     /// Cut/copy yank buffer when `idun` (no OS clipboard).
     idun_clipboard: Option<String>,
     /// Selection latch for a keyboard without Shift+arrow. Starts false.
@@ -300,6 +302,7 @@ impl App {
             .by_name(&config.theme)
             .cloned()
             .unwrap_or_default();
+        let idun_disk_word_wrap = config.word_wrap;
         if idun {
             theme = Theme::idun();
             apply_idun_palette(&mut theme, &idun_palette);
@@ -358,6 +361,7 @@ impl App {
             theme,
             idun,
             idun_palette,
+            idun_disk_word_wrap,
             idun_clipboard: None,
             select_latched: false,
             redraw_all: false,
@@ -2228,7 +2232,15 @@ impl App {
 
     pub fn save_idun_colors(&mut self) {
         self.config.idun_colors = IdunColors::from_palette(self.idun_palette);
+        let session_wrap = self.config.word_wrap;
+        if self.idun {
+            self.config.word_wrap = self.idun_disk_word_wrap;
+        }
+        #[cfg(not(test))]
         self.config.save();
+        if self.idun {
+            self.config.word_wrap = session_wrap;
+        }
         self.idun_color_snapshot = None;
         self.show_idun_colors = false;
     }
@@ -4103,6 +4115,14 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use std::time::Instant;
+
+    fn idun_app_with_builtin_palette() -> App {
+        let builtin = IdunPalette::builtin();
+        let mut app = App::new(&[], true);
+        app.idun_palette = builtin;
+        app.config.idun_colors = IdunColors::from_palette(builtin);
+        app
+    }
 
     #[test]
     fn idun_copy_does_not_require_a_display() {
@@ -6974,7 +6994,7 @@ mod tests {
         use crate::idun::{parse_idun_color, IdunRole};
         use crossterm::event::KeyCode;
 
-        let mut app = App::new(&[], true);
+        let mut app = idun_app_with_builtin_palette();
         app.open_idun_colors();
         assert!(app.show_idun_colors);
         app.idun_color_row = IdunRole::Comment as usize;
@@ -6996,7 +7016,7 @@ mod tests {
         use crate::idun::{parse_idun_color, IdunRole};
         use crossterm::event::KeyCode;
 
-        let mut app = App::new(&[], true);
+        let mut app = idun_app_with_builtin_palette();
         app.idun_palette
             .set(IdunRole::Text, parse_idun_color("yellow").unwrap());
         app.config.idun_colors = IdunColors::from_palette(app.idun_palette);
@@ -7017,7 +7037,7 @@ mod tests {
     fn idun_colors_save_sets_the_in_memory_table_and_leaves_the_theme_key() {
         use crossterm::event::KeyCode;
 
-        let mut app = App::new(&[], true);
+        let mut app = idun_app_with_builtin_palette();
         let theme = app.config.theme.clone();
         app.open_idun_colors();
         app.idun_colors_key(KeyCode::Right);
@@ -7034,7 +7054,7 @@ mod tests {
     fn quitting_does_not_write_idun_colors() {
         use crossterm::event::KeyCode;
 
-        let mut app = App::new(&[], true);
+        let mut app = idun_app_with_builtin_palette();
         app.open_idun_colors();
         app.idun_colors_key(KeyCode::Right);
         app.request_quit();
@@ -7046,10 +7066,23 @@ mod tests {
     fn idun_colors_enter_on_a_row_does_not_close() {
         use crossterm::event::KeyCode;
 
-        let mut app = App::new(&[], true);
+        let mut app = idun_app_with_builtin_palette();
         app.open_idun_colors();
         app.idun_colors_key(KeyCode::Enter);
         assert!(app.show_idun_colors);
+    }
+
+    #[test]
+    fn save_idun_colors_does_not_persist_forced_word_wrap() {
+        let mut app = idun_app_with_builtin_palette();
+        app.idun_disk_word_wrap = false;
+        assert!(app.config.word_wrap);
+        app.save_idun_colors();
+        assert!(app.config.word_wrap);
+        let mut on_disk = app.config.clone();
+        on_disk.word_wrap = app.idun_disk_word_wrap;
+        let raw = toml::to_string(&on_disk).unwrap();
+        assert!(raw.contains("word_wrap = false"));
     }
 
     #[test]

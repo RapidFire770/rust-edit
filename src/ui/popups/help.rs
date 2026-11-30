@@ -466,9 +466,7 @@ fn help_body_lines(tab: HelpTab, theme: &Theme) -> Vec<Line<'static>> {
 
 fn idun_help_lines(theme: &Theme) -> Vec<Line<'static>> {
     let dim = Style::default().fg(Color::from(&theme.editor_fg));
-    let key_style = Style::default()
-        .fg(Color::from(&theme.string))
-        .add_modifier(Modifier::BOLD);
+    let key_style = Style::default().fg(Color::from(&theme.string));
     idun_help_rows()
         .iter()
         .map(|(key, desc)| {
