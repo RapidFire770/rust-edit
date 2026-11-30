@@ -147,6 +147,7 @@ These screens occupy the whole terminal, including the menu and status rows, and
 - Open, Save As, and the directory browser
 - The external-reload prompt
 - Configure, with the theme row omitted
+- Colors, the Idun palette in `docs/superpowers/specs/2026-11-29-idun-colors-design.md`
 - Help
 - A format or save error
 - Function List, Variables List, and the project tree
@@ -156,7 +157,7 @@ Word count is a status-line message, not a popup.
 
 Function List, Variables List, and the project tree are full-screen lists. They are closed whenever the user is typing. Enter on a symbol jumps to that name and closes the list. The first time the project list opens, it shows the existing recent-folder picker. After a folder is chosen, Enter on a file opens it and closes the list, and Enter on a folder expands it. Esc closes the list and keeps the remembered folder, so the next open goes straight to the tree. A language with no symbols shows `No symbols for this file` and does not open a list. The lists do not sit beside the editor, and they have no width to drag.
 
-Configure keeps tab size, line numbers, word wrap, auto-reload, and the spellcheck toggle. The theme row is omitted, because this mode paints the ANSI palette above instead of the saved theme. Spelling, the dictionary, and Format Document stay on the Tools menu. In the spelling list, Enter replaces the word, `a` adds it, and `i` ignores it until quit. In the dictionary, `a` and `e` open the word box, and DEL removes the selected word.
+Configure keeps tab size, line numbers, word wrap, auto-reload, and the spellcheck toggle. The theme row is omitted. Idun foreground colors are the Colors screen in `docs/superpowers/specs/2026-11-29-idun-colors-design.md`. Spelling, the dictionary, and Format Document stay on the Tools menu. In the spelling list, Enter replaces the word, `a` adds it, and `i` ignores it until quit. In the dictionary, `a` and `e` open the word box, and DEL removes the selected word.
 
 Copy and paste use the editor's own buffer. The clipboard backend already tolerates a missing display, and this mode does not call it.
 
@@ -202,7 +203,7 @@ On the C64, after a musl binary is copied over:
 
 - The C128 VDC, including its 27-line setting.
 - Changing the cartridge firmware, the charset, or `idunio`.
-- Mouse, OS clipboard, bracketed paste, and the theme editor.
+- Mouse, OS clipboard, bracketed paste, and the desktop theme editor. The Idun Colors screen is a separate spec.
 - A persistent side panel, a width drag, or restoring open panels after quit.
 - Building the binary on the Pi.
 - Teaching the font to draw `~`. Source bytes are kept. The cell displays as a block until the cartridge charset changes.
