@@ -51,20 +51,26 @@ pub fn visible_logical_window(
 ) -> (usize, usize) {
     let n = rope.len_lines();
     let layout = compute_layout(rope, 0, n, width, tab_size);
+    logical_window(&layout, scroll_screen_row, visible_screen_rows)
+}
+
+pub fn logical_window(
+    layout: &WrapLayout,
+    scroll_screen_row: usize,
+    visible_screen_rows: usize,
+) -> (usize, usize) {
+    let n = layout.breaks.len();
     if layout.total_screen_rows == 0 {
         return (0, 1);
     }
     let vis = visible_screen_rows.max(1);
-    // Last page, not last row: vis=5 and total=10 → scroll 5, lines [5, 10).
     let max_scroll = layout.total_screen_rows.saturating_sub(vis);
     let scroll_screen_row = scroll_screen_row.min(max_scroll);
-    let start_line = first_logical_line_for_screen_row(&layout, scroll_screen_row);
+    let start_line = first_logical_line_for_screen_row(layout, scroll_screen_row);
     let mut prefix = 0usize;
     for line_breaks in layout.breaks.iter().take(start_line) {
         prefix += line_breaks.len() + 1;
     }
-    // Extend the window until we've covered `vis` screen rows from the
-    // (possibly clamped) scroll origin.
     let target_end_row = scroll_screen_row + vis;
     let mut acc = prefix;
     let mut end_line = start_line;
@@ -82,6 +88,40 @@ pub fn visible_logical_window(
         .max(1)
         .min(n.saturating_sub(start_line).max(1));
     (start_line, count)
+}
+
+pub fn replace_lines(
+    layout: &mut WrapLayout,
+    rope: &Rope,
+    start_line: usize,
+    old_count: usize,
+    new_count: usize,
+    width: usize,
+    tab_size: u8,
+) -> bool {
+    if new_count == 0 || start_line > layout.breaks.len() {
+        return false;
+    }
+    let end = start_line
+        .saturating_add(old_count)
+        .min(layout.breaks.len());
+    if start_line > end {
+        return false;
+    }
+    let old_rows: usize = layout
+        .breaks
+        .iter()
+        .skip(start_line)
+        .take(end - start_line)
+        .map(|breaks| breaks.len() + 1)
+        .sum();
+    let fresh = compute_layout(rope, start_line, new_count, width, tab_size);
+    layout.breaks.splice(start_line..end, fresh.breaks);
+    layout.total_screen_rows = layout
+        .total_screen_rows
+        .saturating_sub(old_rows)
+        .saturating_add(fresh.total_screen_rows);
+    true
 }
 
 /// Total screen rows across the entire buffer at the given width.
@@ -787,5 +827,37 @@ mod tests {
             first_logical_line_for_screen_row(&narrow_layout, clamped),
             "visible_logical_window start must match render_wrapped's first painted line"
         );
+    }
+
+    #[test]
+    fn replace_lines_matches_a_full_layout() {
+        let mut rope = Rope::from_str("one two three four\nsecond line here\nthird\n");
+        let width = 8usize;
+        let mut layout = compute_layout(&rope, 0, rope.len_lines(), width, 4);
+        rope.insert(rope.line_to_char(1), "YY\n");
+        assert!(replace_lines(&mut layout, &rope, 1, 1, 2, width, 4));
+        let full = compute_layout(&rope, 0, rope.len_lines(), width, 4);
+        assert_eq!(layout.breaks, full.breaks);
+        assert_eq!(layout.total_screen_rows, full.total_screen_rows);
+
+        let mut rope = Rope::from_str("alpha\nbeta\ngamma\n");
+        let mut layout = compute_layout(&rope, 0, rope.len_lines(), 40, 4);
+        let nl = rope.line_to_char(1) - 1;
+        rope.remove(nl..nl + 1);
+        assert!(replace_lines(&mut layout, &rope, 0, 2, 1, 40, 4));
+        let full = compute_layout(&rope, 0, rope.len_lines(), 40, 4);
+        assert_eq!(layout.breaks, full.breaks);
+        assert_eq!(layout.total_screen_rows, full.total_screen_rows);
+    }
+
+    #[test]
+    fn replace_lines_rejects_an_empty_splice_and_a_start_past_the_end() {
+        let rope = Rope::from_str("ab\ncd\n");
+        let mut layout = compute_layout(&rope, 0, rope.len_lines(), 10, 4);
+        let before = layout.clone();
+        assert!(!replace_lines(&mut layout, &rope, 0, 1, 0, 10, 4));
+        assert!(!replace_lines(&mut layout, &rope, 9, 1, 1, 10, 4));
+        assert_eq!(layout.breaks, before.breaks);
+        assert_eq!(layout.total_screen_rows, before.total_screen_rows);
     }
 }
