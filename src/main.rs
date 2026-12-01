@@ -639,14 +639,21 @@ fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
 
     if app.config.word_wrap {
         let buf = app.active_buffer();
-        let layout = crate::wrap::compute_layout(
-            &buf.rope,
-            0,
-            buf.line_count(),
-            buf.visible_width.max(1),
-            app.config.tab_size,
-        );
-        let cursor_screen_row = crate::wrap::screen_row_of_byte(&layout, &buf.rope, 0, buf.cursor);
+        let computed;
+        let layout = match buf.cached_wrap() {
+            Some(cached) => cached,
+            None => {
+                computed = crate::wrap::compute_layout(
+                    &buf.rope,
+                    0,
+                    buf.line_count(),
+                    buf.visible_width.max(1),
+                    app.config.tab_size,
+                );
+                &computed
+            }
+        };
+        let cursor_screen_row = crate::wrap::screen_row_of_byte(layout, &buf.rope, 0, buf.cursor);
         let scroll_row = buf.scroll_offset.0;
         if cursor_screen_row >= scroll_row {
             let view_row = cursor_screen_row - scroll_row;
@@ -946,13 +953,13 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                     let vis = app.editor_visible_lines.get().max(1);
                     if drow != 0 {
                         if app.config.word_wrap {
-                            let buf = app.active_buffer();
-                            let total = crate::wrap::total_screen_rows(
-                                &buf.rope,
-                                buf.visible_width,
-                                app.config.tab_size,
-                            );
-                            app.active_buffer_mut().scroll_wrapped(drow, total);
+                            let buf = app.active_buffer_mut();
+                            buf.ensure_wrap_layout();
+                            let total = buf
+                                .cached_wrap()
+                                .map(|layout| layout.total_screen_rows)
+                                .unwrap_or(0);
+                            buf.scroll_wrapped(drow, total);
                         } else {
                             app.active_buffer_mut().scroll(drow);
                             app.active_buffer_mut().clamp_scroll(vis);
@@ -1034,14 +1041,13 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                     WheelTarget::SidePanel(side) => app.scroll_panel(side, wheel_delta),
                     WheelTarget::Editor => {
                         if app.config.word_wrap {
-                            let buf = app.active_buffer();
-                            let total = crate::wrap::total_screen_rows(
-                                &buf.rope,
-                                buf.visible_width,
-                                app.config.tab_size,
-                            );
-                            let b = app.active_buffer_mut();
-                            b.scroll_wrapped(wheel_delta, total);
+                            let buf = app.active_buffer_mut();
+                            buf.ensure_wrap_layout();
+                            let total = buf
+                                .cached_wrap()
+                                .map(|layout| layout.total_screen_rows)
+                                .unwrap_or(0);
+                            buf.scroll_wrapped(wheel_delta, total);
                         } else {
                             let visible = app.editor_visible_lines.get().max(5);
                             app.active_buffer_mut().scroll(wheel_delta);
@@ -1879,18 +1885,15 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
 /// Build the wrap layout for the active buffer's current viewport, or None
 /// when word_wrap is off. Used by mouse/cursor handlers that need screen-row
 /// translation outside the render path.
-fn active_wrap_layout(app: &App) -> Option<crate::wrap::WrapLayout> {
+fn active_wrap_layout(app: &mut App) -> Option<crate::wrap::WrapLayout> {
     if !app.config.word_wrap {
         return None;
     }
-    let buf = app.active_buffer();
-    Some(crate::wrap::compute_layout(
-        &buf.rope,
-        0,
-        buf.line_count(),
-        buf.visible_width.max(1),
-        app.config.tab_size,
-    ))
+    let tab = app.config.tab_size;
+    let buf = app.active_buffer_mut();
+    buf.tab_size = tab;
+    buf.ensure_wrap_layout();
+    buf.cached_wrap().cloned()
 }
 
 fn editor_page(app: &mut App, down: bool, extend: bool) {
@@ -2279,15 +2282,14 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
                     if let Some(target) = scrollbar_target_for_row(app, y) {
                         let vis = app.editor_visible_lines.get().max(1);
                         let word_wrap = app.config.word_wrap;
-                        let tab_size = app.config.tab_size;
                         let buf = app.active_buffer_mut();
                         buf.scroll_offset.0 = target;
                         if word_wrap {
-                            let total = crate::wrap::total_screen_rows(
-                                &buf.rope,
-                                buf.visible_width,
-                                tab_size,
-                            );
+                            buf.ensure_wrap_layout();
+                            let total = buf
+                                .cached_wrap()
+                                .map(|layout| layout.total_screen_rows)
+                                .unwrap_or(0);
                             buf.clamp_scroll_wrapped(total);
                         } else {
                             buf.clamp_scroll(vis);
@@ -2393,12 +2395,14 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
                 if let Some(target) = scrollbar_target_for_row(app, y as usize) {
                     let vis = app.editor_visible_lines.get().max(1);
                     let word_wrap = app.config.word_wrap;
-                    let tab_size = app.config.tab_size;
                     let buf = app.active_buffer_mut();
                     buf.scroll_offset.0 = target;
                     if word_wrap {
-                        let total =
-                            crate::wrap::total_screen_rows(&buf.rope, buf.visible_width, tab_size);
+                        buf.ensure_wrap_layout();
+                        let total = buf
+                            .cached_wrap()
+                            .map(|layout| layout.total_screen_rows)
+                            .unwrap_or(0);
                         buf.clamp_scroll_wrapped(total);
                     } else {
                         buf.clamp_scroll(vis);
@@ -2516,7 +2520,11 @@ fn scrollbar_target_for_row(app: &App, y: usize) -> Option<usize> {
     }
     let total = if app.config.word_wrap {
         let buf = app.active_buffer();
-        crate::wrap::total_screen_rows(&buf.rope, buf.visible_width, app.config.tab_size)
+        buf.cached_wrap()
+            .map(|layout| layout.total_screen_rows)
+            .unwrap_or_else(|| {
+                crate::wrap::total_screen_rows(&buf.rope, buf.visible_width, app.config.tab_size)
+            })
     } else {
         app.active_buffer().line_count()
     };

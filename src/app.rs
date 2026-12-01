@@ -1427,8 +1427,13 @@ impl App {
         buf.cursor = byte.min(buf.rope.len_bytes());
         buf.clear_selection();
         if wrap {
-            let width = buf.visible_width.max(1);
-            let layout = crate::wrap::compute_layout(&buf.rope, 0, buf.line_count(), width, tab);
+            buf.word_wrap = true;
+            buf.tab_size = tab;
+            buf.ensure_wrap_layout();
+            let layout = buf
+                .cached_wrap()
+                .cloned()
+                .expect("ensure_wrap_layout fills the wrap cache");
             buf.ensure_cursor_visible_wrapped(&layout, vis);
         } else {
             buf.ensure_cursor_visible(vis);
@@ -1505,7 +1510,11 @@ impl App {
                 b.clamp_hscroll();
             }
             if wrap {
-                let total = crate::wrap::total_screen_rows(&b.rope, content_w, tab);
+                b.ensure_wrap_layout();
+                let total = b
+                    .cached_wrap()
+                    .map(|layout| layout.total_screen_rows)
+                    .unwrap_or(0);
                 b.clamp_scroll_wrapped(total);
             } else {
                 b.clamp_scroll(vis_h);
@@ -1513,14 +1522,14 @@ impl App {
         }
         let scroll_row = self.active_buffer().scroll_offset.0;
         if wrap {
-            let buf = self.active_buffer();
-            let (start, count) = crate::wrap::visible_logical_window(
-                &buf.rope,
-                scroll_row,
-                vis_h,
-                buf.visible_width.max(1),
-                tab,
-            );
+            self.active_buffer_mut().ensure_wrap_layout();
+            let (start, count) = {
+                let buf = self.active_buffer();
+                let layout = buf
+                    .cached_wrap()
+                    .expect("wrap cache filled for the viewport");
+                crate::wrap::logical_window(layout, scroll_row, vis_h)
+            };
             self.refresh_highlight_cache(start, count);
         } else {
             self.refresh_highlight_cache(scroll_row, vis_h);
@@ -1813,13 +1822,18 @@ impl App {
                 // logical value, corrupting the screen-row invariant
                 // (final-review Important-1).
                 b.scroll_offset.1 = 0;
-                let total = crate::wrap::total_screen_rows(&b.rope, b.visible_width, tab);
+                b.word_wrap = true;
+                b.tab_size = tab;
+                b.ensure_wrap_layout();
+                let layout = b
+                    .cached_wrap()
+                    .cloned()
+                    .expect("ensure_wrap_layout fills the wrap cache");
+                let total = layout.total_screen_rows;
                 let max = total.saturating_sub(vis);
                 if b.scroll_offset.0 > max {
                     b.scroll_offset.0 = max;
                 }
-                let layout =
-                    crate::wrap::compute_layout(&b.rope, 0, b.line_count(), b.visible_width, tab);
                 b.ensure_cursor_visible_wrapped(&layout, vis);
             } else {
                 // Turning wrap OFF: `scroll_offset.0` reverts to a logical
@@ -1950,13 +1964,13 @@ impl App {
         b.cursor = pos;
         b.selection = Some(pos..end);
         if word_wrap {
-            let layout = crate::wrap::compute_layout(
-                &b.rope,
-                0,
-                b.line_count(),
-                b.visible_width.max(1),
-                tab_size,
-            );
+            b.word_wrap = true;
+            b.tab_size = tab_size;
+            b.ensure_wrap_layout();
+            let layout = b
+                .cached_wrap()
+                .cloned()
+                .expect("ensure_wrap_layout fills the wrap cache");
             b.ensure_cursor_visible_wrapped(&layout, vis);
             let cursor_row = crate::wrap::screen_row_of_byte(&layout, &b.rope, 0, b.cursor);
             if cursor_row < b.scroll_offset.0 || cursor_row >= b.scroll_offset.0 + vis {

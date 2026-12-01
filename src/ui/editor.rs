@@ -64,8 +64,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
     // vertical bar (always) — height is content rows, not including h-bar
     let vis = (vbar_area.height as usize).max(1);
     let (total_rows, scroll_pos) = if app.config.word_wrap {
-        let total =
-            crate::wrap::total_screen_rows(&buf.rope, buf.visible_width, app.config.tab_size);
+        let total = buf
+            .cached_wrap()
+            .map(|layout| layout.total_screen_rows)
+            .unwrap_or(0);
         (total, buf.scroll_offset.0.min(total.saturating_sub(1)))
     } else {
         (buf.line_count(), buf.scroll_offset.0)
@@ -181,14 +183,11 @@ fn render_wrapped(
 ) -> Vec<Line<'static>> {
     let theme = app.current_theme();
     let n_lines = buf.line_count();
-    let width = buf.visible_width.max(1);
-    let tab = app.config.tab_size;
     let scroll_screen_row = buf.scroll_offset.0; // under wrap, this is a SCREEN ROW
 
-    // NOTE: full-buffer layout = O(buffer bytes) per frame. Acceptable for normal
-    // editing; a 50k+ line file with many long lines may stutter. Future: window
-    // the compute to the visible logical-line range (spec §9 Approach C).
-    let full_layout = crate::wrap::compute_layout(&buf.rope, 0, n_lines, width, tab);
+    let full_layout = buf
+        .cached_wrap()
+        .expect("apply_editor_viewport fills the wrap cache before paint");
     if full_layout.total_screen_rows == 0 {
         return Vec::new();
     }
@@ -202,8 +201,7 @@ fn render_wrapped(
         prefix.push(prev);
     }
 
-    let start_line =
-        crate::wrap::first_logical_line_for_screen_row(&full_layout, scroll_screen_row);
+    let start_line = crate::wrap::first_logical_line_for_screen_row(full_layout, scroll_screen_row);
 
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(visible_lines);
 
