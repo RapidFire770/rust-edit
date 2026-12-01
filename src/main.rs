@@ -232,6 +232,8 @@ fn blink_is_due(last_blink: Instant, interval: Duration, should_blink: bool) -> 
     should_blink && last_blink.elapsed() >= interval
 }
 
+// Task 2 wires the idle loop; drop this allow when the call site exists.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TimeoutWake {
     blink_due: bool,
@@ -240,6 +242,8 @@ struct TimeoutWake {
     disk_due: bool,
 }
 
+// Task 2 wires the idle loop; drop this allow when the call site exists.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WakePlan {
     check_disk: bool,
@@ -247,6 +251,8 @@ struct WakePlan {
     redraw: bool,
 }
 
+// Task 2 wires the idle loop; drop this allow when the call site exists.
+#[allow(dead_code)]
 fn plan_timeout(wake: TimeoutWake) -> WakePlan {
     WakePlan {
         check_disk: wake.disk_due,
