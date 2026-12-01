@@ -232,8 +232,6 @@ fn blink_is_due(last_blink: Instant, interval: Duration, should_blink: bool) -> 
     should_blink && last_blink.elapsed() >= interval
 }
 
-// Task 2 wires the idle loop; drop this allow when the call site exists.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TimeoutWake {
     blink_due: bool,
@@ -242,8 +240,6 @@ struct TimeoutWake {
     disk_due: bool,
 }
 
-// Task 2 wires the idle loop; drop this allow when the call site exists.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WakePlan {
     check_disk: bool,
@@ -251,8 +247,6 @@ struct WakePlan {
     redraw: bool,
 }
 
-// Task 2 wires the idle loop; drop this allow when the call site exists.
-#[allow(dead_code)]
 fn plan_timeout(wake: TimeoutWake) -> WakePlan {
     WakePlan {
         check_disk: wake.disk_due,
@@ -712,6 +706,23 @@ fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
     }
 }
 
+fn apply_hardware_cursor<B: Backend>(terminal: &mut Terminal<B>, app: &App, blink_on: bool) {
+    if let Some((x, y)) = idun_focus_cursor(app) {
+        terminal.set_cursor_position((x, y)).ok();
+        terminal.show_cursor().ok();
+    } else if let Some((x, y)) = compute_cursor_position(app) {
+        if blink_on {
+            terminal.set_cursor_position((x, y)).ok();
+            terminal.show_cursor().ok();
+        } else {
+            terminal.hide_cursor().ok();
+        }
+    } else {
+        terminal.hide_cursor().ok();
+    }
+    terminal.backend_mut().flush().ok();
+}
+
 /// One byte from stdin, with no userspace buffer.
 ///
 /// `std::io::stdin()` is a `BufReader`. Filling that buffer would hide the
@@ -799,6 +810,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
     // Software cursor blink state
     let mut cursor_blink_on = true;
     let mut last_blink = Instant::now();
+    let mut last_disk_check = Instant::now();
     let mut input = idun::Input::new();
     let mut last_term_size = crossterm::terminal::size().ok();
 
@@ -866,12 +878,13 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                 app.scrollbar_drag_active = false;
                 app.hscrollbar_drag_active = false;
             }
-            let cursor_should_blink =
-                idun_focus_cursor(app).is_none() && compute_cursor_position(app).is_some();
+            let cursor_should_blink = !app.idun
+                && idun_focus_cursor(app).is_none()
+                && compute_cursor_position(app).is_some();
             if blink_is_due(last_blink, BLINK_INTERVAL, cursor_should_blink) {
                 cursor_blink_on = !cursor_blink_on;
                 last_blink = Instant::now();
-                break 'wait; // redraw so the new phase is visible
+                apply_hardware_cursor(terminal, app, cursor_blink_on);
             }
             let edge = if app.mouse_drag_active {
                 drag_edge_delta(app)
@@ -886,7 +899,9 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
             if app.buffers.iter().any(|b| b.path.is_some()) {
                 poll_timeout = poll_timeout.min(DISK_POLL);
             }
-            if let Some(remain) = app.spell_settle_timeout(Instant::now()) {
+            let spell_remain = app.spell_settle_timeout(Instant::now());
+            let spell_armed = spell_remain.is_some();
+            if let Some(remain) = spell_remain {
                 poll_timeout = poll_timeout.min(remain);
             }
 
@@ -947,18 +962,34 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                         app.active_buffer_mut().scroll_horizontal(dcol);
                     }
                     extend_drag_to_mouse(app);
-                    let _ = app.check_external_changes();
-                    break 'wait;
                 }
-                // Disk poll and the spell-settle wake also land here. Toggle the
-                // caret only when its own interval has elapsed, then redraw so
-                // a held underline can appear without another key.
-                if blink_is_due(last_blink, BLINK_INTERVAL, cursor_should_blink) {
+                let disk_due = app.buffers.iter().any(|b| b.path.is_some())
+                    && last_disk_check.elapsed() >= DISK_POLL;
+                let spell_due = spell_armed && app.spell_settle_timeout(Instant::now()).is_none();
+                let plan = plan_timeout(TimeoutWake {
+                    blink_due: blink_is_due(last_blink, BLINK_INTERVAL, cursor_should_blink),
+                    dragging_edge: edge.is_some(),
+                    spell_due,
+                    disk_due,
+                });
+                let mut redraw = plan.redraw;
+                if plan.check_disk {
+                    if app.check_external_changes() {
+                        redraw = true;
+                    }
+                    last_disk_check = Instant::now();
+                }
+                if plan.toggle_cursor {
                     cursor_blink_on = !cursor_blink_on;
                     last_blink = Instant::now();
+                    if !redraw {
+                        apply_hardware_cursor(terminal, app, cursor_blink_on);
+                    }
                 }
-                let _ = app.check_external_changes();
-                break 'wait;
+                if redraw {
+                    break 'wait;
+                }
+                continue 'wait;
             }
             if events.is_empty() {
                 // A partial escape is held in `input` until the next byte or flush.
