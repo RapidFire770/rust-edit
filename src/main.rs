@@ -232,6 +232,29 @@ fn blink_is_due(last_blink: Instant, interval: Duration, should_blink: bool) -> 
     should_blink && last_blink.elapsed() >= interval
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TimeoutWake {
+    blink_due: bool,
+    dragging_edge: bool,
+    spell_due: bool,
+    disk_due: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WakePlan {
+    check_disk: bool,
+    toggle_cursor: bool,
+    redraw: bool,
+}
+
+fn plan_timeout(wake: TimeoutWake) -> WakePlan {
+    WakePlan {
+        check_disk: wake.disk_due,
+        toggle_cursor: wake.blink_due,
+        redraw: wake.dragging_edge || wake.spell_due,
+    }
+}
+
 /// Where a vertical mouse-wheel burst should go. Help, the file browser,
 /// and Themes scroll their own content; every other popup swallows the
 /// wheel so it cannot leak through to the editor underneath.
@@ -4331,6 +4354,56 @@ mod cursor_blink_tests {
             kind: KeyEventKind::Press,
             state: crossterm::event::KeyEventState::NONE,
         })
+    }
+
+    #[test]
+    fn timeout_redraws_for_edge_and_spell_only() {
+        let idle = plan_timeout(TimeoutWake {
+            blink_due: false,
+            dragging_edge: false,
+            spell_due: false,
+            disk_due: false,
+        });
+        assert_eq!(
+            idle,
+            WakePlan {
+                check_disk: false,
+                toggle_cursor: false,
+                redraw: false,
+            }
+        );
+        let disk = plan_timeout(TimeoutWake {
+            blink_due: false,
+            dragging_edge: false,
+            spell_due: false,
+            disk_due: true,
+        });
+        assert!(disk.check_disk);
+        assert!(!disk.redraw);
+        assert!(!disk.toggle_cursor);
+        let blink = plan_timeout(TimeoutWake {
+            blink_due: true,
+            dragging_edge: false,
+            spell_due: false,
+            disk_due: false,
+        });
+        assert!(blink.toggle_cursor);
+        assert!(!blink.redraw);
+        let edge = plan_timeout(TimeoutWake {
+            blink_due: true,
+            dragging_edge: true,
+            spell_due: false,
+            disk_due: true,
+        });
+        assert!(edge.redraw && edge.check_disk && edge.toggle_cursor);
+        let spell = plan_timeout(TimeoutWake {
+            blink_due: false,
+            dragging_edge: false,
+            spell_due: true,
+            disk_due: false,
+        });
+        assert!(spell.redraw);
+        assert!(!spell.check_disk);
     }
 
     #[test]
