@@ -11,7 +11,7 @@
 
 <div align="center">
 
-![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)![Version](https://img.shields.io/badge/version-0.1.2-blue)![Platform](https://img.shields.io/badge/platform-Linux-blue?logo=linux&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)![Version](https://img.shields.io/badge/version-0.1.4-blue)![Platform](https://img.shields.io/badge/platform-Linux-blue?logo=linux&logoColor=white)
 
 </div>
 
@@ -41,12 +41,6 @@ It keeps the habits of a desktop editor inside the terminal: several files open 
 - **Format the current file from the Tools menu.** rust-edit runs `rustfmt`, `black`, `prettier`, `clang-format`, `gofmt`, `zig fmt`, `perltidy`, `stylua`, or `xmllint` when that program is already installed. Otherwise it expands tabs to your tab size, strips trailing whitespace, and ends the file with a newline.
 - **Jump to a function or a variable.** Tools → Function List and Tools → Variables List open a panel beside the file. Enter or a click moves the cursor to that name.
 - **Color for many languages and config files.** Rust, Python, Go, Java, C, C++, C#, JavaScript, TypeScript, HTML, CSS, JSON, JSONC, TOML, YAML, INI, XML, and shell are among them. Help lists every extension. Other files stay plain text.
-
-## When to use it
-
-Open rust-edit when a file is a path in your shell, or choose Rust-Edit in the application menu. Press F1 any time for the full list of shortcuts, including the file browser and the theme editor.
-
-This release edits local files in one window on Linux. Code completion, split panes, git tools, plugins, and restoring an earlier session are left for a later release. macOS and Windows are left for a later release.
 
 ## Quick Start
 

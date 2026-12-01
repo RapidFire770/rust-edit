@@ -12,10 +12,13 @@
 - [x] The text cursor does not appear in many of the popup text entry fields making it hard to tell if the text field is selected and able to be typed into.
 - [x] The Open project folder popup does not allow the arrow/cursor keys to move between the Browser, Clear, Up, Use Folder, Hidden. Recent and Cancel buttons when they are in focus for both the regular and Idun cartridge compat modes.
 - [x] In Idun mode the find bar does not show the options for [c]case [x]regex [w]word so the user does not have any indication they are usable or can be turned on and off. Need a way to display those to the user and when each option is active like in the main mode of the program. Possibly have the find bar take up 2 rows at the bottom of the screen instead of one so that those options are able to display.
- 
+- [ ] In idun mode the [<] and [>] buttons and cursor key movement option to move a sidebar from one side to the other should be disabled as those sidebars are full screen windows when open so the user cannot actually move them from one side to the other. All the user can see when using the cursor key to move the sidebar is the boarder move from one side of the screen to the other.
+
 ### Major:
 
-- [ ] None
+- [ ] In idun mode on the idun cartridge there is some very bad performance issues that are not noticeable on a normal desktop or laptop in the main program mode. It happens when a large document or code file is open such as the main.rs for this project. When on the tab for that file scrolling the file and moving the cursor is very slow and typing any letters takes several seconds to appear. Moving back to another tab with a smaller file of only a few hundred lines returns performance to usable. This issue also shows itself when logged in over ssh to the idun cartridge's pi zero 2 w and using the normal mode of the program. When viewing system resources with btop over ssh the program appears to use 20% of the CPU but 90-100% of a single CPU core of the Pi when the user tries to move around the file or type anything, even just sitting with the file open on the screen and not doing anything appears to keep the single CPU core maxing out. For being a terminal editor it appears to be far to CPU resource intensive for usage on lower end hardware such as arm devices like the Pi. Optimization options will need to be looked into to make the editor properly usable on lower end devices like the Pi Zero 2 W. 
+  - As one of the optimizations possibly look at making the program more multithreaded so it doesn’t hit one CPU core with everything.
+  - Look into why the program is maxing out a CPU core on lower end hardware when nothing is happening on screen besides sitting at a static screen of text. The program should not be burning heavy CPU cycles to just blink a cursor on the screen while the user just has a document open and reading. Scrolling the document, typing and moving the cursor around needs to feel smooth and instant, this is the case when the file is still small, up to at least 500 lines. 
 
 ---
 
@@ -27,32 +30,31 @@
 - [x] Make side panels re-sizable with a keyboard shortcut when in focus. Also add a keyboard shortcut to close them when they are in focus.
 - [x] Add BASIC and Assembly as a supported programming language so projects in my ~/Documents/Programming/C64 can be opened and highlighted, commented, etc.
 - [x] Implement a compatibility mode for the Idun cartridge’s VT-100 80-column terminal for the C64.
-    Design: `docs/superpowers/specs/2026-11-28-idun-compat-design.md`.
-    Plan: `docs/superpowers/plans/2026-11-28-idun-compat.md`.
-    The editor runs on the cartridge's Pi and the C64 is only the screen and keyboard. This targets the C64 software 80-column mode. The C128 VDC is out of this pass.
+  Design: `docs/superpowers/specs/2026-11-28-idun-compat-design.md`.
+  Plan: `docs/superpowers/plans/2026-11-28-idun-compat.md`.
+  The editor runs on the cartridge's Pi and the C64 is only the screen and keyboard. This targets the C64 software 80-column mode. The C128 VDC is out of this pass.
 
-    Measured on the live cartridge (192.168.100.39, ssh `idun`, image default password) on 28 Nov 2026:
-    - Raspberry Pi Zero 2 W, Alpine Linux 3.24.4, aarch64, musl. 415 MB RAM. `gcompat` is installed and is not the build target. Rust on the Pi is `stable-aarch64-unknown-linux-musl` (rustc 1.100.1). Cross-compile on the workstation. Do not build on the Zero 2.
-    - The open Commodore session was `pts/2`: `TERM=vt100`, `LANG=C`, `LC_ALL=C`, 80 columns by 24 rows. `idunio` sets `TERM=vt100`. An SSH login from a PC does not. The `[vdc]` value of 27 lines in `idunrc.toml` is the C128 setting.
-    - A cyan window bar (`bash`, free memory, clock) sits above those 24 rows. The editor cannot draw in it.
-    - The shell has `ixon` and `isig` on, so Ctrl+S and Ctrl+C are eaten at the prompt. Crossterm raw mode clears both, so they reach the editor once it is running.
-    - `ls` color works: green text, blue directory names, black background. The built-in themes are RGB and this terminal ignores truecolor, so the mode needs ANSI foreground colors. `~` draws as a block on `CHRSET-STANDARD`. `^` is the unshifted `↑` key (the one next to RESTORE) and draws correctly. `{ } [ ] | \ _` and backtick survived a typed echo.
+  Measured on the live cartridge (192.168.100.39, ssh `idun`, image default password) on 28 Nov 2026:
+  - Raspberry Pi Zero 2 W, Alpine Linux 3.24.4, aarch64, musl. 415 MB RAM. `gcompat` is installed and is not the build target. Rust on the Pi is `stable-aarch64-unknown-linux-musl` (rustc 1.100.1). Cross-compile on the workstation. Do not build on the Zero 2.
+  - The open Commodore session was `pts/2`: `TERM=vt100`, `LANG=C`, `LC_ALL=C`, 80 columns by 24 rows. `idunio` sets `TERM=vt100`. An SSH login from a PC does not. The `[vdc]` value of 27 lines in `idunrc.toml` is the C128 setting.
+  - A cyan window bar (`bash`, free memory, clock) sits above those 24 rows. The editor cannot draw in it.
+  - The shell has `ixon` and `isig` on, so Ctrl+S and Ctrl+C are eaten at the prompt. Crossterm raw mode clears both, so they reach the editor once it is running.
+  - `ls` color works: green text, blue directory names, black background. The built-in themes are RGB and this terminal ignores truecolor, so the mode needs ANSI foreground colors. `~` draws as a block on `CHRSET-STANDARD`. `^` is the unshifted `↑` key (the one next to RESTORE) and draws correctly. `{ } [ ] | \ _` and backtick survived a typed echo.
 
-    Confirmed from `cbm/cmd/tty.asm` and `cbm/sys/acecon.asm` in `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`:
-    - Cursor keys arrive as lowercase `ESC [ a/b/c/d`. Crossterm 0.29 only accepts uppercase and drops the lowercase sequence. The mode needs its own key reader.
-    - Shift+cursor is the other arrow direction. There is no Alt, no Ctrl+Shift, and no Ctrl+/. F1–F8 never reach Linux. Commodore+key is consumed by the terminal (`C=+Q` quits it, `C=+Z` pauses output). `←` is Esc. DEL is byte `0x08`. HOME is byte `0x7F`. STOP is Ctrl+C. Ctrl+I is Tab. Shift+CLR blanks the screen and sends nothing.
-    - Mouse, bracketed paste, and the alternate screen are ignored. Bytes above 127 are drawn as PETSCII graphics. The VT100 line-drawing charset is a no-op. Borders have to be `+ - |`.
+  Confirmed from `cbm/cmd/tty.asm` and `cbm/sys/acecon.asm` in `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`:
+  - Cursor keys arrive as lowercase `ESC [ a/b/c/d`. Crossterm 0.29 only accepts uppercase and drops the lowercase sequence. The mode needs its own key reader.
+  - Shift+cursor is the other arrow direction. There is no Alt, no Ctrl+Shift, and no Ctrl+/. F1–F8 never reach Linux. Commodore+key is consumed by the terminal (`C=+Q` quits it, `C=+Z` pauses output). `←` is Esc. DEL is byte `0x08`. HOME is byte `0x7F`. STOP is Ctrl+C. Ctrl+I is Tab. Shift+CLR blanks the screen and sends nothing.
+  - Mouse, bracketed paste, and the alternate screen are ignored. Bytes above 127 are drawn as PETSCII graphics. The VT100 line-drawing charset is a no-op. Borders have to be `+ - |`.
 
-    Hardware:
-    - C64 Ultimate: 192.168.100.193
-    - Idun cartridge: 192.168.100.39
-    - Cartridge source: `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`
+  Hardware:
+  - C64 Ultimate: 192.168.100.193
+  - Idun cartridge: 192.168.100.39
+  - Cartridge source: `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`
 - [x] Implement a stripped down version of the theming system for the Idun compatible mode. Choose colors for text, comments, variables and functions from the available C64 color pallet.
-    Design: `docs/superpowers/specs/2026-11-29-idun-colors-design.md`.
-    Plan: `docs/superpowers/plans/2026-11-29-idun-colors.md`.
-    The Colors screen also covers keyword, type, string, number, spelling, line number, scrollbar, status, menu, selection, and chrome, and it can reset to the builtin palette.
+  Design: `docs/superpowers/specs/2026-11-29-idun-colors-design.md`.
+  Plan: `docs/superpowers/plans/2026-11-29-idun-colors.md`.
+  The Colors screen also covers keyword, type, string, number, spelling, line number, scrollbar, status, menu, selection, and chrome, and it can reset to the builtin palette.
 - [ ] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.
 - [ ] Tools when editing BASIC files. Only appear in tools menu when a .bas file is open.
-    - Line Renumbering tool, default remumber step of 10, asks the user what step they want before renumbering. 
-    - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels. Runnable from within the program or just from the command line without opening the full program.
-
+  - Line Renumbering tool, default remumber step of 10, asks the user what step they want before renumbering.
+  - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels. Runnable from within the program or just from the command line without opening the full program.
