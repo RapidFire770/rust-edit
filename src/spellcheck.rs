@@ -1070,4 +1070,63 @@ mod tests {
             vec![0..5]
         );
     }
+
+    #[test]
+    fn spell_sync_after_a_local_edit_starts_at_the_checkpoint() {
+        let highlighter = SyntaxHighlighter::new();
+        let engine = engine();
+        let mut lines: Vec<String> = (0..200).map(|i| format!("// line {i} zz")).collect();
+        let n = lines.len();
+        let mut highlight = HighlightCache::new();
+        highlight.ensure_window(
+            &highlighter,
+            |i| lines[i].clone(),
+            n,
+            0,
+            30,
+            Language::Rust,
+            1,
+            7,
+        );
+        highlight.ensure_window(
+            &highlighter,
+            |i| lines[i].clone(),
+            n,
+            150,
+            20,
+            Language::Rust,
+            1,
+            7,
+        );
+        lines[160].push_str(" qq");
+        highlight.ensure_window_edited(
+            &highlighter,
+            |i| lines[i].clone(),
+            n,
+            150,
+            20,
+            Language::Rust,
+            2,
+            7,
+            Some(160),
+            false,
+        );
+        let mut seen = Vec::new();
+        let mut cache = SpellCache::default();
+        cache.sync(
+            &engine,
+            &highlighter,
+            &highlight,
+            Language::Rust,
+            2,
+            7,
+            |i| {
+                seen.push(i);
+                lines[i].clone()
+            },
+            |_| 0,
+        );
+        let first = seen.iter().copied().min().unwrap_or(0);
+        assert!(first >= 64, "replayed from line {first}");
+    }
 }

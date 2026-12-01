@@ -1540,9 +1540,9 @@ impl App {
 
     /// Ensure the highlight cache covers the active buffer's visible window.
     ///
-    /// Delegates to `HighlightCache::ensure_window`, which is a cheap no-op on
-    /// a hit and otherwise resumes from the nearest parse checkpoint instead of
-    /// rebuilding `HighlightLines` from line 0 on every scroll.
+    /// Delegates to `HighlightCache::ensure_window_edited` with the buffer's
+    /// local-edit flags, then clears those flags. A hit is a cheap no-op;
+    /// otherwise fill resumes from the nearest kept parse checkpoint.
     pub fn refresh_highlight_cache(&mut self, start_line: usize, count: usize) {
         self.highlighter.palette = self.idun_palette;
         let App {
@@ -1557,7 +1557,9 @@ impl App {
         let language = buf.language;
         let generation = buf.generation;
         let source = buf.id;
-        highlight_cache.ensure_window(
+        let edit_from = buf.local_edit_from;
+        let full = buf.force_rehighlight;
+        highlight_cache.ensure_window_edited(
             highlighter,
             |i| buffers[*active].line(i),
             n_lines,
@@ -1566,7 +1568,12 @@ impl App {
             language,
             generation,
             source,
+            edit_from,
+            full,
         );
+        let buf = &mut buffers[*active];
+        buf.local_edit_from = None;
+        buf.force_rehighlight = false;
     }
 
     /// Read-only access to the highlight cache for the active buffer.

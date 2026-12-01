@@ -52,6 +52,7 @@ impl HighlightCache {
     /// May highlight extra overscan around that window. Cheap no-op on hit.
     /// `source` is a caller-chosen buffer identity so two gen-0 files cannot alias.
     #[allow(clippy::too_many_arguments)] // public API takes highlighter, lines, window, and cache key
+    #[allow(dead_code)] // tests call this wrapper; production fill uses ensure_window_edited
     pub fn ensure_window(
         &mut self,
         highlighter: &SyntaxHighlighter,
@@ -63,13 +64,58 @@ impl HighlightCache {
         generation: u64,
         source: u64,
     ) {
+        self.ensure_window_edited(
+            highlighter,
+            line_at,
+            n_lines,
+            view_start,
+            view_count,
+            language,
+            generation,
+            source,
+            None,
+            false,
+        );
+    }
+
+    /// Like `ensure_window`, but a same-document generation bump can keep
+    /// checkpoints at or before `edit_from` instead of dropping the store.
+    /// `full: true` (or no `edit_from`) still invalidates everything.
+    #[allow(clippy::too_many_arguments)] // public API takes highlighter, lines, window, cache key, and edit
+    pub fn ensure_window_edited(
+        &mut self,
+        highlighter: &SyntaxHighlighter,
+        line_at: impl Fn(usize) -> String,
+        n_lines: usize,
+        view_start: usize,
+        view_count: usize,
+        language: Language,
+        generation: u64,
+        source: u64,
+        edit_from: Option<usize>,
+        full: bool,
+    ) {
         let palette_key = if highlighter.idun {
             highlighter.palette.syntax_key()
         } else {
             0
         };
+        let same_doc = match self.keys {
+            Some((cached_lang, _, cached_source, cached_palette)) => {
+                cached_lang == language && cached_source == source && cached_palette == palette_key
+            }
+            None => false,
+        };
         if self.keys != Some((language, generation, source, palette_key)) {
-            self.invalidate();
+            if same_doc && !full {
+                if let Some(line) = edit_from {
+                    self.drop_checkpoints_after(line);
+                } else {
+                    self.invalidate();
+                }
+            } else {
+                self.invalidate();
+            }
         }
 
         if n_lines == 0 {
@@ -143,6 +189,14 @@ impl HighlightCache {
         self.keys = None;
         self.checkpoints.clear();
         self.frontier = None;
+    }
+
+    fn drop_checkpoints_after(&mut self, line: usize) {
+        self.checkpoints.retain(|(at, _)| *at <= line);
+        self.spans.clear();
+        self.frontier = None;
+        self.start_line = 0;
+        self.keys = None;
     }
 
     #[cfg(test)]
@@ -411,6 +465,72 @@ mod tests {
         cache.reset_parse_counter();
         cache.ensure_window(&sh, line_at(&lines), n, 0, 10, Language::Rust, 2, 1);
         assert!(cache.lines_parsed() > 0);
+    }
+
+    #[test]
+    fn edit_after_a_checkpoint_does_not_reparse_the_prefix() {
+        use std::cell::Cell;
+        let sh = SyntaxHighlighter::new();
+        let lines = comment_across_checkpoint_lines();
+        let n = lines.len();
+        let mut cache = HighlightCache::new();
+        cache.ensure_window(&sh, line_at(&lines), n, 150, 20, Language::Rust, 1, 1);
+        let first = Cell::new(usize::MAX);
+        cache.ensure_window_edited(
+            &sh,
+            |i| {
+                first.set(first.get().min(i));
+                lines[i].clone()
+            },
+            n,
+            150,
+            20,
+            Language::Rust,
+            2,
+            1,
+            Some(160),
+            false,
+        );
+        assert!(
+            first.get() >= 64,
+            "resumed from line {}, checkpoint 64 was dropped",
+            first.get()
+        );
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let full = sh.highlight(&refs.join("\n"), Language::Rust);
+        assert_eq!(
+            cache
+                .line_spans(90)
+                .and_then(|spans| spans.first().and_then(|s| s.style.fg)),
+            full[90].first().and_then(|s| s.style.fg)
+        );
+    }
+
+    #[test]
+    fn full_flag_reparses_from_line_zero() {
+        use std::cell::Cell;
+        let sh = SyntaxHighlighter::new();
+        let lines = comment_across_checkpoint_lines();
+        let n = lines.len();
+        let mut cache = HighlightCache::new();
+        cache.ensure_window(&sh, line_at(&lines), n, 150, 20, Language::Rust, 1, 1);
+        let first = Cell::new(usize::MAX);
+        cache.ensure_window_edited(
+            &sh,
+            |i| {
+                first.set(first.get().min(i));
+                lines[i].clone()
+            },
+            n,
+            150,
+            20,
+            Language::Rust,
+            2,
+            1,
+            Some(160),
+            true,
+        );
+        assert_eq!(first.get(), 0);
     }
 
     #[test]
