@@ -95,6 +95,24 @@ fn line_is_wrapper(raw: &str, token: &str) -> bool {
     line_body(raw).trim() == token
 }
 
+/// Logical-line span of a byte range, captured before the rope changes.
+fn lines_touched(rope: &Rope, start: usize, removed: usize) -> (usize, usize) {
+    let len = rope.len_bytes();
+    let start = start.min(len);
+    let start_line = if len == 0 {
+        0
+    } else {
+        rope.byte_to_line(start)
+    };
+    let old_count = if removed == 0 || len == 0 {
+        1
+    } else {
+        let last = (start + removed - 1).min(len - 1);
+        rope.byte_to_line(last).saturating_sub(start_line) + 1
+    };
+    (start_line, old_count)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Language {
     #[default]
@@ -385,6 +403,13 @@ impl Language {
 }
 
 #[derive(Debug, Clone)]
+struct CachedWrap {
+    width: usize,
+    tab_size: u8,
+    layout: crate::wrap::WrapLayout,
+}
+
+#[derive(Debug, Clone)]
 pub struct Buffer {
     pub rope: Rope,
     pub path: Option<PathBuf>,
@@ -466,6 +491,12 @@ pub struct Buffer {
     )>,
     /// Max undo depth (keeps memory reasonable).
     max_undo: usize,
+
+    wrap_cache: Option<CachedWrap>,
+    /// First logical line of edits since the last highlight fill.
+    /// `None` with `force_rehighlight` means the next fill starts at line 0.
+    pub local_edit_from: Option<usize>,
+    pub force_rehighlight: bool,
 }
 
 impl Default for Buffer {
@@ -502,6 +533,9 @@ impl Buffer {
             undo_stack: Vec::with_capacity(32),
             redo_stack: Vec::new(),
             max_undo: 100,
+            wrap_cache: None,
+            local_edit_from: None,
+            force_rehighlight: false,
         }
     }
 
@@ -546,6 +580,9 @@ impl Buffer {
             undo_stack: Vec::with_capacity(32),
             redo_stack: Vec::new(),
             max_undo: 100,
+            wrap_cache: None,
+            local_edit_from: None,
+            force_rehighlight: false,
         }
     }
 
@@ -757,6 +794,7 @@ impl Buffer {
             self.scroll_offset = prev_scroll;
             self.selection_anchor = prev_anchor;
             self.is_modified = !self.undo_stack.is_empty(); // rough
+            self.discard_local_edit();
             self.bump_generation();
         }
     }
@@ -778,6 +816,7 @@ impl Buffer {
             self.selection = next_sel;
             self.scroll_offset = next_scroll;
             self.selection_anchor = next_anchor;
+            self.discard_local_edit();
             self.bump_generation();
         }
     }
@@ -807,6 +846,18 @@ impl Buffer {
         self.push_undo();
         self.selection_anchor = None;
 
+        let len = self.rope.len_bytes();
+        let (edit_start, removed) = if let Some(sel) = &self.selection {
+            let start = sel.start.min(len);
+            let end = sel.end.min(len);
+            (start, end.saturating_sub(start))
+        } else {
+            (self.cursor.min(len), 0)
+        };
+        let (start_line, old_count) = lines_touched(&self.rope, edit_start, removed);
+        let lines_before = self.line_count();
+        let bytes_before = len;
+
         if let Some(sel) = self.selection.take() {
             // Replace selection with text
             let start = sel.start.min(self.rope.len_bytes());
@@ -819,6 +870,10 @@ impl Buffer {
             self.insert_at_byte(pos, text);
             self.cursor = pos + text.len();
         }
+        let new_count = (old_count as isize + self.line_count() as isize - lines_before as isize)
+            .max(0) as usize;
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(start_line, old_count, new_count, byte_delta);
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -834,6 +889,23 @@ impl Buffer {
         self.push_undo();
         self.selection_anchor = None;
 
+        let len = self.rope.len_bytes();
+        let (edit_start, removed) = if let Some(sel) = &self.selection {
+            let start = sel.start.min(len);
+            let end = sel.end.min(len);
+            (start, end.saturating_sub(start))
+        } else if self.cursor > 0 {
+            let pos = self.cursor;
+            let prev_char_idx = self.rope.byte_to_char(pos) - 1;
+            let remove_start = self.rope.char_to_byte(prev_char_idx);
+            (remove_start, pos - remove_start)
+        } else {
+            (self.cursor.min(len), 0)
+        };
+        let (start_line, old_count) = lines_touched(&self.rope, edit_start, removed);
+        let lines_before = self.line_count();
+        let bytes_before = len;
+
         if let Some(sel) = self.selection.take() {
             let start = sel.start.min(self.rope.len_bytes());
             let end = sel.end.min(self.rope.len_bytes());
@@ -847,6 +919,10 @@ impl Buffer {
             self.remove_byte_range(remove_start, pos);
             self.cursor = remove_start;
         }
+        let new_count = (old_count as isize + self.line_count() as isize - lines_before as isize)
+            .max(0) as usize;
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(start_line, old_count, new_count, byte_delta);
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -858,12 +934,20 @@ impl Buffer {
         let len = self.rope.len_bytes();
         let start = range.start.min(len);
         let end = range.end.min(len).max(start);
+        let removed = end - start;
+        let (start_line, old_count) = lines_touched(&self.rope, start, removed);
+        let lines_before = self.line_count();
+        let bytes_before = len;
         self.push_undo();
         self.selection = None;
         self.selection_anchor = None;
         self.remove_byte_range(start, end);
         self.insert_at_byte(start, text);
         self.cursor = start + text.len();
+        let new_count = (old_count as isize + self.line_count() as isize - lines_before as isize)
+            .max(0) as usize;
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(start_line, old_count, new_count, byte_delta);
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -873,6 +957,27 @@ impl Buffer {
     pub fn delete(&mut self) {
         self.push_undo();
         self.selection_anchor = None;
+
+        let len = self.rope.len_bytes();
+        let (edit_start, removed) = if let Some(sel) = &self.selection {
+            let start = sel.start.min(len);
+            let end = sel.end.min(len);
+            (start, end.saturating_sub(start))
+        } else if self.cursor < len {
+            let pos = self.cursor;
+            let ch_idx = self.rope.byte_to_char(pos);
+            if ch_idx < self.rope.len_chars() {
+                let next_byte = self.rope.char_to_byte(ch_idx + 1);
+                (pos, next_byte - pos)
+            } else {
+                (pos, 0)
+            }
+        } else {
+            (self.cursor.min(len), 0)
+        };
+        let (start_line, old_count) = lines_touched(&self.rope, edit_start, removed);
+        let lines_before = self.line_count();
+        let bytes_before = len;
 
         if let Some(sel) = self.selection.take() {
             let start = sel.start.min(self.rope.len_bytes());
@@ -888,6 +993,10 @@ impl Buffer {
                 self.remove_byte_range(pos, next_byte);
             }
         }
+        let new_count = (old_count as isize + self.line_count() as isize - lines_before as isize)
+            .max(0) as usize;
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(start_line, old_count, new_count, byte_delta);
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -1083,6 +1192,73 @@ impl Buffer {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    pub fn ensure_wrap_layout(&mut self) {
+        if !self.word_wrap {
+            return;
+        }
+        let width = self.visible_width.max(1);
+        let tab = self.tab_size;
+        let matches = self
+            .wrap_cache
+            .as_ref()
+            .is_some_and(|cache| cache.width == width && cache.tab_size == tab);
+        if matches {
+            return;
+        }
+        self.wrap_cache = Some(CachedWrap {
+            width,
+            tab_size: tab,
+            layout: crate::wrap::compute_layout(&self.rope, 0, self.line_count(), width, tab),
+        });
+    }
+
+    pub fn cached_wrap(&self) -> Option<&crate::wrap::WrapLayout> {
+        let width = self.visible_width.max(1);
+        self.wrap_cache.as_ref().and_then(|cache| {
+            (cache.width == width && cache.tab_size == self.tab_size).then_some(&cache.layout)
+        })
+    }
+
+    fn record_edit(
+        &mut self,
+        start_line: usize,
+        old_count: usize,
+        new_count: usize,
+        byte_delta: isize,
+    ) {
+        self.local_edit_from = Some(
+            self.local_edit_from
+                .map_or(start_line, |prev| prev.min(start_line)),
+        );
+        let width = self.visible_width.max(1);
+        let tab = self.tab_size;
+        let Some(cache) = self.wrap_cache.as_mut() else {
+            return;
+        };
+        if cache.width != width || cache.tab_size != tab {
+            self.wrap_cache = None;
+            return;
+        }
+        if !crate::wrap::replace_lines(
+            &mut cache.layout,
+            &self.rope,
+            start_line,
+            old_count,
+            new_count,
+            width,
+            tab,
+            byte_delta,
+        ) {
+            self.wrap_cache = None;
+        }
+    }
+
+    pub(crate) fn discard_local_edit(&mut self) {
+        self.wrap_cache = None;
+        self.local_edit_from = None;
+        self.force_rehighlight = true;
+    }
+
     /// Auto-scroll to keep the cursor visible, using the *real* viewport height.
     ///
     /// Scrolls ONLY when the cursor crosses the true top or bottom edge of the
@@ -1092,13 +1268,13 @@ impl Buffer {
     /// keystroke in long files. The logic mirrors `ensure_cursor_visible`.
     pub fn adjust_scroll(&mut self) {
         if self.word_wrap {
-            let layout = crate::wrap::compute_layout(
-                &self.rope,
-                0,
-                self.line_count(),
-                self.visible_width.max(1),
-                self.tab_size,
-            );
+            self.ensure_wrap_layout();
+            let layout = self
+                .wrap_cache
+                .as_ref()
+                .expect("ensure_wrap_layout fills the cache")
+                .layout
+                .clone();
             self.ensure_cursor_visible_wrapped(&layout, self.visible_lines.max(1));
             return;
         }
@@ -1186,6 +1362,17 @@ impl Buffer {
             insert_text.push_str(&indent_unit(tab_size));
         }
 
+        let (edit_start, removed) = if let Some(sel) = &self.selection {
+            let start = sel.start.min(self.rope.len_bytes());
+            let end = sel.end.min(self.rope.len_bytes());
+            (start, end.saturating_sub(start))
+        } else {
+            (pos, 0)
+        };
+        let (start_line, old_count) = lines_touched(&self.rope, edit_start, removed);
+        let lines_before = self.line_count();
+        let bytes_before = self.rope.len_bytes();
+
         if let Some(sel) = self.selection.take() {
             let start = sel.start.min(self.rope.len_bytes());
             let end = sel.end.min(self.rope.len_bytes());
@@ -1196,6 +1383,10 @@ impl Buffer {
             self.insert_at_byte(pos, &insert_text);
             self.cursor = pos + insert_text.len();
         }
+        let new_count = (old_count as isize + self.line_count() as isize - lines_before as isize)
+            .max(0) as usize;
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(start_line, old_count, new_count, byte_delta);
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -1219,6 +1410,7 @@ impl Buffer {
             (cursor_line, cursor_line)
         };
 
+        let bytes_before = self.rope.len_bytes();
         let unit = indent_unit(tab_size);
         let n = unit.len();
 
@@ -1237,6 +1429,13 @@ impl Buffer {
                 }
             }
         }
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(
+            start_line,
+            end_line - start_line + 1,
+            end_line - start_line + 1,
+            byte_delta,
+        );
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -1259,6 +1458,7 @@ impl Buffer {
             (cursor_line, cursor_line)
         };
 
+        let bytes_before = self.rope.len_bytes();
         let cursor_byte = self.cursor;
 
         for l in (start_line..=end_line).rev() {
@@ -1283,6 +1483,13 @@ impl Buffer {
                 }
             }
         }
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(
+            start_line,
+            end_line - start_line + 1,
+            end_line - start_line + 1,
+            byte_delta,
+        );
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -1297,6 +1504,7 @@ impl Buffer {
         }
         let (start_line, end_line) = self.comment_line_span();
         let uncomment = self.span_is_fully_commented(start_line, end_line, prefix);
+        let bytes_before = self.rope.len_bytes();
         self.push_undo();
         let marker = format!("{prefix} ");
         for line_idx in (start_line..=end_line).rev() {
@@ -1321,6 +1529,13 @@ impl Buffer {
                 self.shift_positions_after_edit(at, marker.len(), true);
             }
         }
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(
+            start_line,
+            end_line - start_line + 1,
+            end_line - start_line + 1,
+            byte_delta,
+        );
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -1333,6 +1548,7 @@ impl Buffer {
         const PREFIX: &str = "REM";
         let (start_line, end_line) = self.comment_line_span();
         let uncomment = self.span_is_basic_commented(start_line, end_line);
+        let bytes_before = self.rope.len_bytes();
         self.push_undo();
         for line_idx in (start_line..=end_line).rev() {
             let line_start = self.rope.line_to_byte(line_idx);
@@ -1364,6 +1580,13 @@ impl Buffer {
                 self.shift_positions_after_edit(insert_at, text.len(), true);
             }
         }
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(
+            start_line,
+            end_line - start_line + 1,
+            end_line - start_line + 1,
+            byte_delta,
+        );
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -1380,6 +1603,9 @@ impl Buffer {
             return false;
         }
         let (start_line, end_line) = self.comment_line_span();
+        let old_count = end_line - start_line + 1;
+        let lines_before = self.line_count();
+        let bytes_before = self.rope.len_bytes();
         let uncomment = self.span_is_block_wrapped(start_line, end_line, open, close);
         self.push_undo();
         if start_line == end_line {
@@ -1389,6 +1615,10 @@ impl Buffer {
         } else {
             self.wrap_block_lines(start_line, end_line, open, close);
         }
+        let new_count = (old_count as isize + self.line_count() as isize - lines_before as isize)
+            .max(0) as usize;
+        let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+        self.record_edit(start_line, old_count, new_count, byte_delta);
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
@@ -1610,6 +1840,7 @@ impl Buffer {
         let mapped_line = line.min(last_line);
         self.cursor = self.byte_at_visual(mapped_line, col);
         self.is_modified = true;
+        self.discard_local_edit();
         self.bump_generation();
         self.adjust_scroll();
     }
@@ -3193,6 +3424,31 @@ mod tests {
     fn from_str_without_path_has_no_stamp() {
         let b = Buffer::from_str("x", None);
         assert!(b.disk_stamp.is_none());
+    }
+
+    #[test]
+    fn typed_character_and_newline_patch_the_wrap_cache() {
+        let mut b = Buffer::from_str("alpha beta gamma\nsecond\nthird\n", None);
+        b.word_wrap = true;
+        b.visible_width = 8;
+        b.tab_size = 4;
+        b.ensure_wrap_layout();
+        b.insert_char('Z');
+        let patched = b.cached_wrap().unwrap().clone();
+        let full = crate::wrap::compute_layout(&b.rope, 0, b.line_count(), 8, 4);
+        assert_eq!(patched.breaks, full.breaks);
+        assert_eq!(patched.total_screen_rows, full.total_screen_rows);
+        b.newline_with_indent(4);
+        let patched = b.cached_wrap().unwrap().clone();
+        let full = crate::wrap::compute_layout(&b.rope, 0, b.line_count(), 8, 4);
+        assert_eq!(patched.breaks, full.breaks);
+        assert_eq!(patched.total_screen_rows, full.total_screen_rows);
+        b.undo();
+        assert!(b.cached_wrap().is_none());
+        b.ensure_wrap_layout();
+        let rebuilt = b.cached_wrap().unwrap().clone();
+        let full = crate::wrap::compute_layout(&b.rope, 0, b.line_count(), 8, 4);
+        assert_eq!(rebuilt.breaks, full.breaks);
     }
 
     #[test]

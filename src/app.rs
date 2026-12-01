@@ -2085,6 +2085,7 @@ impl App {
             buf.cursor = buf.cursor.min(buf.rope.len_bytes());
             buf.selection = None;
             buf.is_modified = true;
+            buf.discard_local_edit();
             buf.bump_generation();
         }
         self.update_find_matches();
