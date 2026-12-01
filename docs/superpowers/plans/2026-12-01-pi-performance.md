@@ -554,7 +554,15 @@ fn lines_touched(rope: &Rope, start: usize, removed: usize) -> (usize, usize) {
         1
     } else {
         let last = (start + removed - 1).min(len - 1);
-        rope.byte_to_line(last).saturating_sub(start_line) + 1
+        let mut old_count = rope.byte_to_line(last).saturating_sub(start_line) + 1;
+        let next = last + 1;
+        if next < len && rope.byte(last) == b'\n' {
+            let follow = rope.byte_to_line(next);
+            if follow >= start_line + old_count {
+                old_count += 1;
+            }
+        }
+        old_count
     };
     (start_line, old_count)
 }

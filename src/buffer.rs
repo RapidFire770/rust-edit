@@ -108,7 +108,15 @@ fn lines_touched(rope: &Rope, start: usize, removed: usize) -> (usize, usize) {
         1
     } else {
         let last = (start + removed - 1).min(len - 1);
-        rope.byte_to_line(last).saturating_sub(start_line) + 1
+        let mut old_count = rope.byte_to_line(last).saturating_sub(start_line) + 1;
+        let next = last + 1;
+        if next < len && rope.byte(last) == b'\n' {
+            let follow = rope.byte_to_line(next);
+            if follow >= start_line + old_count {
+                old_count += 1;
+            }
+        }
+        old_count
     };
     (start_line, old_count)
 }
@@ -3449,6 +3457,32 @@ mod tests {
         let rebuilt = b.cached_wrap().unwrap().clone();
         let full = crate::wrap::compute_layout(&b.rope, 0, b.line_count(), 8, 4);
         assert_eq!(rebuilt.breaks, full.breaks);
+    }
+
+    #[test]
+    fn lines_touched_counts_the_following_line_when_a_newline_is_removed() {
+        let rope = Rope::from_str("aaa bbb\nccc ddd\n");
+        let nl = rope.line_to_byte(1) - 1;
+        let (start_line, old_count) = lines_touched(&rope, nl, 1);
+        assert_eq!(start_line, 0);
+        assert_eq!(old_count, 2);
+    }
+
+    #[test]
+    fn backspace_joining_wrapped_lines_patches_the_wrap_cache() {
+        let mut b = Buffer::from_str("aaa bbb\nccc ddd\neee fff\n", None);
+        b.word_wrap = true;
+        b.visible_width = 4;
+        b.tab_size = 4;
+        b.ensure_wrap_layout();
+        b.cursor = b.rope.line_to_byte(1);
+        b.backspace();
+        let patched = b.cached_wrap();
+        assert!(patched.is_some());
+        let patched = patched.unwrap().clone();
+        let full = crate::wrap::compute_layout(&b.rope, 0, b.line_count(), 4, 4);
+        assert_eq!(patched.breaks, full.breaks);
+        assert_eq!(patched.total_screen_rows, full.total_screen_rows);
     }
 
     #[test]
