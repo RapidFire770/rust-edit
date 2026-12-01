@@ -1,7 +1,7 @@
 # Large-file performance on a slow core
 
 **Date:** 1 December 2026
-**Status:** Design, not implemented
+**Status:** Implemented
 **Measurements:** `docs/superpowers/notes/2026-12-01-pi-performance.md`
 
 A 7098-line Rust file pegs one core of the Pi Zero 2 W while the editor sits still, and a typed character near the bottom of that file takes about three seconds. The same work is about 17× faster on the workstation, which is why it is easy to miss there. This design covers the three changes the measurements support. A background highlighter is out of scope. No new crate. No extra threads.
