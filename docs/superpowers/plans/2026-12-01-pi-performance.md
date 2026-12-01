@@ -264,7 +264,7 @@ EOF
 - Consumes: `compute_layout`, `WrapLayout`
 - Produces:
   - `pub fn logical_window(layout: &WrapLayout, scroll_screen_row: usize, visible_screen_rows: usize) -> (usize, usize)`
-  - `pub fn replace_lines(layout: &mut WrapLayout, rope: &Rope, start_line: usize, old_count: usize, new_count: usize, width: usize, tab_size: u8) -> bool`
+  - `pub fn replace_lines(layout: &mut WrapLayout, rope: &Rope, start_line: usize, old_count: usize, new_count: usize, width: usize, tab_size: u8, byte_delta: isize) -> bool`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -275,7 +275,7 @@ fn replace_lines_matches_a_full_layout() {
     let width = 8usize;
     let mut layout = compute_layout(&rope, 0, rope.len_lines(), width, 4);
     rope.insert(rope.line_to_char(1), "YY\n");
-    assert!(replace_lines(&mut layout, &rope, 1, 1, 2, width, 4));
+    assert!(replace_lines(&mut layout, &rope, 1, 1, 2, width, 4, 3));
     let full = compute_layout(&rope, 0, rope.len_lines(), width, 4);
     assert_eq!(layout.breaks, full.breaks);
     assert_eq!(layout.total_screen_rows, full.total_screen_rows);
@@ -284,7 +284,7 @@ fn replace_lines_matches_a_full_layout() {
     let mut layout = compute_layout(&rope, 0, rope.len_lines(), 40, 4);
     let nl = rope.line_to_char(1) - 1;
     rope.remove(nl..nl + 1);
-    assert!(replace_lines(&mut layout, &rope, 0, 2, 1, 40, 4));
+    assert!(replace_lines(&mut layout, &rope, 0, 2, 1, 40, 4, -1));
     let full = compute_layout(&rope, 0, rope.len_lines(), 40, 4);
     assert_eq!(layout.breaks, full.breaks);
     assert_eq!(layout.total_screen_rows, full.total_screen_rows);
@@ -295,8 +295,8 @@ fn replace_lines_rejects_an_empty_splice_and_a_start_past_the_end() {
     let rope = Rope::from_str("ab\ncd\n");
     let mut layout = compute_layout(&rope, 0, rope.len_lines(), 10, 4);
     let before = layout.clone();
-    assert!(!replace_lines(&mut layout, &rope, 0, 1, 0, 10, 4));
-    assert!(!replace_lines(&mut layout, &rope, 9, 1, 1, 10, 4));
+    assert!(!replace_lines(&mut layout, &rope, 0, 1, 0, 10, 4, 0));
+    assert!(!replace_lines(&mut layout, &rope, 9, 1, 1, 10, 4, 0));
     assert_eq!(layout.breaks, before.breaks);
     assert_eq!(layout.total_screen_rows, before.total_screen_rows);
 }
@@ -361,6 +361,7 @@ pub fn replace_lines(
     new_count: usize,
     width: usize,
     tab_size: u8,
+    byte_delta: isize,
 ) -> bool {
     if new_count == 0 || start_line > layout.breaks.len() {
         return false;
@@ -414,7 +415,7 @@ EOF
 - Produces:
   - `Buffer::ensure_wrap_layout(&mut self)`
   - `Buffer::cached_wrap(&self) -> Option<&WrapLayout>`
-  - `Buffer::record_edit(&mut self, start_line: usize, old_count: usize, new_count: usize)`
+  - `Buffer::record_edit(&mut self, start_line: usize, old_count: usize, new_count: usize, byte_delta: isize)`
   - `Buffer::discard_local_edit(&mut self)`
   - `local_edit_from: Option<usize>`, `force_rehighlight: bool` (read by Task 6)
 
@@ -503,7 +504,7 @@ pub fn cached_wrap(&self) -> Option<&crate::wrap::WrapLayout> {
     })
 }
 
-fn record_edit(&mut self, start_line: usize, old_count: usize, new_count: usize) {
+fn record_edit(&mut self, start_line: usize, old_count: usize, new_count: usize, byte_delta: isize) {
     self.local_edit_from = Some(
         self.local_edit_from
             .map_or(start_line, |prev| prev.min(start_line)),
@@ -525,6 +526,7 @@ fn record_edit(&mut self, start_line: usize, old_count: usize, new_count: usize)
         new_count,
         width,
         tab,
+        byte_delta,
     ) {
         self.wrap_cache = None;
     }
@@ -558,22 +560,24 @@ fn lines_touched(rope: &Rope, start: usize, removed: usize) -> (usize, usize) {
 }
 ```
 
-In `insert`, `backspace`, `delete`, `replace_byte_range`, and `newline_with_indent`: capture `(start_line, old_count)` and `len_lines()` before the rope change, using the byte start of the removal (or the insertion point when `removed == 0`) and the removed byte length. After the rope change and before `bump_generation`:
+In `insert`, `backspace`, `delete`, `replace_byte_range`, and `newline_with_indent`: capture `(start_line, old_count)`, `len_lines()`, and `self.rope.len_bytes()` before the rope change, using the byte start of the removal (or the insertion point when `removed == 0`) and the removed byte length. After the rope change and before `bump_generation`:
 
 ```rust
 let new_count = (old_count as isize + self.line_count() as isize - lines_before as isize).max(0) as usize;
-self.record_edit(start_line, old_count, new_count);
+let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+self.record_edit(start_line, old_count, new_count, byte_delta);
 ```
 
 Selection replace counts the selected byte length as `removed`. A plain insert uses `removed = 0`.
 
-`indent` and `dedent` already know `start_line` and `end_line` before they edit. Line count does not change. After the loop:
+`indent` and `dedent` already know `start_line` and `end_line` before they edit. Line count does not change, but the byte length may. Capture `self.rope.len_bytes()` before the loop. After the loop:
 
 ```rust
-self.record_edit(start_line, end_line - start_line + 1, end_line - start_line + 1);
+let byte_delta = self.rope.len_bytes() as isize - bytes_before as isize;
+self.record_edit(start_line, end_line - start_line + 1, end_line - start_line + 1, byte_delta);
 ```
 
-`toggle_line_comment` and `toggle_basic_line_comment` same, with their `start_line` and `end_line`. `toggle_block_comment` can insert lines. Capture `lines_before` and `(start_line, old_count)` from `comment_line_span()` before the edit. `old_count` is `end_line - start_line + 1`. After the edit use the `new_count` formula above.
+`toggle_line_comment` and `toggle_basic_line_comment` same, with their `start_line` and `end_line`. `toggle_block_comment` can insert lines. Capture `lines_before`, `self.rope.len_bytes()`, and `(start_line, old_count)` from `comment_line_span()` before the edit. `old_count` is `end_line - start_line + 1`. After the edit use the `new_count` formula above and pass `self.rope.len_bytes() as isize - bytes_before as isize`.
 
 `undo`, `redo`, and `replace_document` call `discard_local_edit()` immediately before `bump_generation()`. `App::replace_all` does too, in `src/app.rs`, on the buffer it just replaced.
 

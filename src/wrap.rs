@@ -90,6 +90,9 @@ pub fn logical_window(
     (start_line, count)
 }
 
+// Callers pass the splice span and the byte delta separately; a struct
+// would hide that the delta is not inferred from the rope.
+#[allow(clippy::too_many_arguments)]
 pub fn replace_lines(
     layout: &mut WrapLayout,
     rope: &Rope,
@@ -98,6 +101,7 @@ pub fn replace_lines(
     new_count: usize,
     width: usize,
     tab_size: u8,
+    byte_delta: isize,
 ) -> bool {
     if new_count == 0 || start_line > layout.breaks.len() {
         return false;
@@ -108,6 +112,16 @@ pub fn replace_lines(
     if start_line > end {
         return false;
     }
+    if byte_delta < 0 {
+        let abs_delta = byte_delta.unsigned_abs();
+        if layout.breaks[end..]
+            .iter()
+            .flatten()
+            .any(|&off| off < abs_delta)
+        {
+            return false;
+        }
+    }
     let old_rows: usize = layout
         .breaks
         .iter()
@@ -117,6 +131,22 @@ pub fn replace_lines(
         .sum();
     let fresh = compute_layout(rope, start_line, new_count, width, tab_size);
     layout.breaks.splice(start_line..end, fresh.breaks);
+    let tail = start_line + new_count;
+    if byte_delta > 0 {
+        let d = byte_delta as usize;
+        for line_breaks in layout.breaks.iter_mut().skip(tail) {
+            for off in line_breaks.iter_mut() {
+                *off += d;
+            }
+        }
+    } else if byte_delta < 0 {
+        let d = byte_delta.unsigned_abs();
+        for line_breaks in layout.breaks.iter_mut().skip(tail) {
+            for off in line_breaks.iter_mut() {
+                *off -= d;
+            }
+        }
+    }
     layout.total_screen_rows = layout
         .total_screen_rows
         .saturating_sub(old_rows)
@@ -835,7 +865,7 @@ mod tests {
         let width = 8usize;
         let mut layout = compute_layout(&rope, 0, rope.len_lines(), width, 4);
         rope.insert(rope.line_to_char(1), "YY\n");
-        assert!(replace_lines(&mut layout, &rope, 1, 1, 2, width, 4));
+        assert!(replace_lines(&mut layout, &rope, 1, 1, 2, width, 4, 3));
         let full = compute_layout(&rope, 0, rope.len_lines(), width, 4);
         assert_eq!(layout.breaks, full.breaks);
         assert_eq!(layout.total_screen_rows, full.total_screen_rows);
@@ -844,7 +874,7 @@ mod tests {
         let mut layout = compute_layout(&rope, 0, rope.len_lines(), 40, 4);
         let nl = rope.line_to_char(1) - 1;
         rope.remove(nl..nl + 1);
-        assert!(replace_lines(&mut layout, &rope, 0, 2, 1, 40, 4));
+        assert!(replace_lines(&mut layout, &rope, 0, 2, 1, 40, 4, -1));
         let full = compute_layout(&rope, 0, rope.len_lines(), 40, 4);
         assert_eq!(layout.breaks, full.breaks);
         assert_eq!(layout.total_screen_rows, full.total_screen_rows);
@@ -855,8 +885,25 @@ mod tests {
         let rope = Rope::from_str("ab\ncd\n");
         let mut layout = compute_layout(&rope, 0, rope.len_lines(), 10, 4);
         let before = layout.clone();
-        assert!(!replace_lines(&mut layout, &rope, 0, 1, 0, 10, 4));
-        assert!(!replace_lines(&mut layout, &rope, 9, 1, 1, 10, 4));
+        assert!(!replace_lines(&mut layout, &rope, 0, 1, 0, 10, 4, 0));
+        assert!(!replace_lines(&mut layout, &rope, 9, 1, 1, 10, 4, 0));
+        assert_eq!(layout.breaks, before.breaks);
+        assert_eq!(layout.total_screen_rows, before.total_screen_rows);
+    }
+
+    #[test]
+    fn replace_lines_shifts_later_wrap_offsets() {
+        let mut rope = Rope::from_str("aaa bbb\nccc ddd\n");
+        let width = 4usize;
+        let mut layout = compute_layout(&rope, 0, rope.len_lines(), width, 4);
+        rope.insert(0, "X");
+        assert!(replace_lines(&mut layout, &rope, 0, 1, 1, width, 4, 1));
+        let full = compute_layout(&rope, 0, rope.len_lines(), width, 4);
+        assert_eq!(layout.breaks, full.breaks);
+        assert_eq!(layout.total_screen_rows, full.total_screen_rows);
+
+        let before = layout.clone();
+        assert!(!replace_lines(&mut layout, &rope, 0, 1, 1, width, 4, -14));
         assert_eq!(layout.breaks, before.breaks);
         assert_eq!(layout.total_screen_rows, before.total_screen_rows);
     }
