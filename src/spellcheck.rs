@@ -614,6 +614,7 @@ struct PlainParse {
     checkpoints: Vec<(usize, ParseSnapshot)>,
     covered_start: usize,
     covered_end: usize,
+    frontier: Option<(usize, ParseSnapshot)>,
     lines_parsed: usize,
 }
 
@@ -777,6 +778,7 @@ impl SpellCache {
                 plain.checkpoints.retain(|(at, _)| *at <= line);
                 plain.covered_start = 0;
                 plain.covered_end = 0;
+                plain.frontier = None;
                 plain.generation = generation;
             }
         }
@@ -789,6 +791,7 @@ impl SpellCache {
                 checkpoints: Vec::new(),
                 covered_start: 0,
                 covered_end: 0,
+                frontier: None,
                 lines_parsed: 0,
             });
         }
@@ -813,44 +816,41 @@ impl SpellCache {
         }
 
         let extend_down = self.plain.as_ref().is_some_and(|plain| {
-            plain.covered_end > desired_start
+            let covered_end = plain.covered_end;
+            let stored_end = self.start_line.saturating_add(self.lines.len());
+            let frontier_at_end = plain
+                .frontier
+                .as_ref()
+                .is_some_and(|(at, _)| *at == covered_end);
+            frontier_at_end
+                && covered_end > desired_start
                 && plain.covered_start <= desired_start
-                && desired_end > plain.covered_end
+                && desired_end > covered_end
+                && self.start_line <= desired_start
+                && stored_end >= covered_end
         });
-        let resume_line = if extend_down {
-            self.plain.as_ref().expect("plain store").covered_end
+        let (cp_line, snap) = if extend_down {
+            self.plain
+                .as_ref()
+                .and_then(|plain| plain.frontier.clone())
+                .expect("extend uses the frontier at the stored end")
         } else {
-            desired_start
-        };
-        let (cp_line, snap) = {
             let plain = self.plain.as_ref().expect("plain store");
             plain
                 .checkpoints
                 .iter()
                 .rev()
-                .find(|(at, _)| *at <= resume_line)
+                .find(|(at, _)| *at <= desired_start)
                 .map(|(at, snap)| (*at, snap.clone()))
                 .expect("checkpoint 0 is seeded")
         };
-        let extend_tail = extend_down.then(|| {
-            self.plain
-                .as_ref()
-                .expect("plain store")
-                .covered_end
-        });
         let mut parse = snap.parse;
         let mut stack = snap.stack;
-        let mut produced = if let Some(tail) = extend_tail {
-            if self.start_line == desired_start {
-                let keep = tail.saturating_sub(desired_start);
-                if self.lines.len() >= keep {
-                    self.lines[..keep].to_vec()
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            }
+        let mut produced = if extend_down {
+            let tail = self.plain.as_ref().expect("plain store").covered_end;
+            let from = desired_start - self.start_line;
+            let to = tail - self.start_line;
+            self.lines[from..to].to_vec()
         } else {
             Vec::new()
         };
@@ -863,17 +863,10 @@ impl SpellCache {
             let chunk_end = next_boundary.min(desired_end);
             for idx in line..chunk_end {
                 let raw = line_at(idx);
-                let regions = regions_on_line(
-                    &mut parse,
-                    &mut stack,
-                    &highlighter.syntax_set,
-                    &raw,
-                    kind,
-                );
+                let regions =
+                    regions_on_line(&mut parse, &mut stack, &highlighter.syntax_set, &raw, kind);
                 self.plain.as_mut().expect("plain store").lines_parsed += 1;
-                if idx >= desired_start
-                    && extend_tail.is_none_or(|tail| idx >= tail)
-                {
+                if idx >= desired_start {
                     let base = line_byte(idx);
                     let stripped_len = raw.trim_end_matches(['\n', '\r']).len();
                     let stripped = &raw[..stripped_len];
@@ -905,6 +898,7 @@ impl SpellCache {
         let plain = self.plain.as_mut().expect("plain store");
         plain.covered_start = desired_start;
         plain.covered_end = desired_end;
+        plain.frontier = Some((desired_end, ParseSnapshot { parse, stack }));
     }
 }
 
@@ -1327,10 +1321,7 @@ mod tests {
             .map(|range| &line[range.clone()])
             .collect();
         assert!(words.contains(&"teh"), "{words:?}");
-        assert!(
-            !words.contains(&"zzzxnotaword"),
-            "{words:?}"
-        );
+        assert!(!words.contains(&"zzzxnotaword"), "{words:?}");
     }
 
     #[test]
@@ -1368,6 +1359,61 @@ mod tests {
         let scrolled = sync_at(&mut cache, 5, 1);
         let first = scrolled.iter().copied().min().unwrap();
         assert!(first >= 64, "replayed from line {first}");
+    }
+
+    #[test]
+    fn plain_spell_scroll_that_moves_the_start_keeps_each_line() {
+        let highlighter = SyntaxHighlighter::new();
+        let engine = engine();
+        let lines: Vec<String> = (0..200)
+            .map(|i| {
+                if i == 100 {
+                    "// teh".to_string()
+                } else {
+                    format!("// line {i}")
+                }
+            })
+            .collect();
+        let mut cache = SpellCache::default();
+        let sync_at = |cache: &mut SpellCache, view: usize| {
+            let mut seen = Vec::new();
+            cache.sync_plain(
+                &engine,
+                &highlighter,
+                Language::Rust,
+                1,
+                7,
+                lines.len(),
+                view,
+                10,
+                None,
+                false,
+                |i| {
+                    seen.push(i);
+                    lines[i].clone()
+                },
+                |_| 0,
+            );
+            seen
+        };
+        sync_at(&mut cache, 0);
+        let scrolled = sync_at(&mut cache, 80);
+        assert!(
+            scrolled.iter().all(|line| *line >= 74),
+            "replayed stored lines {scrolled:?}"
+        );
+        let words_at = |line: usize| -> Vec<&str> {
+            cache
+                .line_ranges(line)
+                .iter()
+                .filter_map(|range| lines[line].get(range.clone()))
+                .collect()
+        };
+        let at_100 = words_at(100);
+        assert!(at_100.contains(&"teh"), "{at_100:?}");
+        let at_16 = words_at(16);
+        assert!(!at_16.contains(&"teh"), "{at_16:?}");
+        assert!(cache.line_ranges(154).is_empty());
     }
 
     #[test]
@@ -1409,7 +1455,10 @@ mod tests {
             |_| 0,
         );
         let first = seen.iter().copied().min().unwrap();
-        assert_eq!(first, 64, "stale checkpoint would resume at 128, saw {first}");
+        assert_eq!(
+            first, 64,
+            "stale checkpoint would resume at 128, saw {first}"
+        );
     }
 
     #[test]
