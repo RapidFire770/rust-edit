@@ -1124,11 +1124,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                     }
                                 }
                                 KeyCode::Char('a') => {
-                                    if app.is_find_active() {
-                                        app.replace_all();
-                                    } else {
-                                        app.active_buffer_mut().select_all();
-                                    }
+                                    editor_ctrl_a(app);
                                 }
                                 KeyCode::Char('f')
                                     if key.modifiers.contains(KeyModifiers::SHIFT) =>
@@ -1159,6 +1155,9 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 }
                                 KeyCode::Char('h') if app.project_panel_focused() => {
                                     app.toggle_project_hidden();
+                                }
+                                KeyCode::Char('g') if !app.idun => {
+                                    desktop_ctrl_g(app);
                                 }
                                 _ if app.idun && idun_ctrl(app, key.code) => {}
                                 _ => {}
@@ -1345,6 +1344,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                             KeyCode::Esc if app.is_find_active() => {
                                 app.clear_find();
                             }
+                            code if handle_goto_key(app, code) => {}
                             // Dropdown menu keyboard navigation
                             KeyCode::Esc if app.active_menu.is_some() => {
                                 app.close_menu();
@@ -1539,6 +1539,10 @@ fn apply_bracketed_paste(app: &mut App, text: &str) {
     }
     if app.find_state.as_ref().is_some_and(|fs| fs.editing_text()) {
         app.paste_into_find(&text);
+        return;
+    }
+    if app.goto_state.is_some() {
+        app.goto_paste_digits(&text);
         return;
     }
     if app.active_menu.is_some() || app.is_find_active() || app.panel_focus.is_some() {
@@ -3816,6 +3820,64 @@ fn drag_local_x(app: &App, x: usize) -> usize {
     }
 }
 
+fn desktop_ctrl_g(app: &mut App) -> bool {
+    if app.idun {
+        return false;
+    }
+    app.toggle_goto();
+    true
+}
+
+fn editor_ctrl_a(app: &mut App) {
+    if app.goto_state.is_some() {
+        return;
+    }
+    if app.is_find_active() {
+        app.replace_all();
+    } else {
+        app.active_buffer_mut().select_all();
+    }
+}
+
+fn handle_goto_key(app: &mut App, code: KeyCode) -> bool {
+    if app.goto_state.is_none() {
+        return false;
+    }
+    match code {
+        KeyCode::Char(ch) if ch.is_ascii_digit() => {
+            app.goto_insert_digit(ch);
+            true
+        }
+        KeyCode::Backspace => {
+            app.goto_backspace();
+            true
+        }
+        KeyCode::Enter if app.active_menu.is_none() => {
+            app.goto_submit();
+            true
+        }
+        KeyCode::Esc => {
+            app.close_goto();
+            true
+        }
+        _ => false,
+    }
+}
+
+fn bottom_bar_rows(app: &App) -> u16 {
+    if app.is_find_active() {
+        if app.idun {
+            2
+        } else {
+            1
+        }
+    } else if app.goto_state.is_some() {
+        1
+    } else {
+        0
+    }
+}
+
 /// True when any modal/popup is open and the editor (and its drag selection)
 /// should be suspended.
 fn any_modal_open(app: &App) -> bool {
@@ -3832,6 +3894,7 @@ fn any_modal_open(app: &App) -> bool {
         || app.dictionary.is_some()
         || app.active_menu.is_some()
         || app.find_state.is_some()
+        || app.goto_state.is_some()
 }
 
 fn handle_header_click(x: usize, app: &mut App) {
@@ -4237,15 +4300,7 @@ fn ui(f: &mut Frame, app: &mut App) {
         app.panel_widths,
         chunks[1].width,
     );
-    let find_rows = if app.is_find_active() {
-        if app.idun {
-            2
-        } else {
-            1
-        }
-    } else {
-        0
-    };
+    let find_rows = bottom_bar_rows(app);
     let sides =
         crate::ui::side_panel::split_editor_band(chunks[1], left_cols, right_cols, find_rows);
 
@@ -4290,6 +4345,15 @@ fn ui(f: &mut Frame, app: &mut App) {
     if let Some(find_area) = sides.find {
         if let Some(fs) = &app.find_state {
             crate::ui::find::render_bar(f, find_area, fs, app.current_theme(), app.idun);
+        } else if let Some(gs) = &app.goto_state {
+            crate::ui::goto::render_bar(
+                f,
+                find_area,
+                gs,
+                app.current_theme(),
+                app.idun,
+                app.goto_go_hover,
+            );
         }
     }
     crate::ui::status::render(f, chunks[2], app);
@@ -6978,7 +7042,10 @@ mod startup_tests {
 
 #[cfg(test)]
 mod idun_app_tests {
-    use super::{compute_cursor_position, idun_ctrl, idun_focus_cursor, App};
+    use super::{
+        any_modal_open, apply_bracketed_paste, bottom_bar_rows, compute_cursor_position,
+        desktop_ctrl_g, editor_ctrl_a, handle_goto_key, idun_ctrl, idun_focus_cursor, App,
+    };
     use crossterm::event::KeyCode;
 
     #[test]
@@ -6997,6 +7064,87 @@ mod idun_app_tests {
         assert!(idun_ctrl(&mut app, KeyCode::Char('l')));
         assert!(app.redraw_all);
         assert!(!idun_ctrl(&mut app, KeyCode::Char('q')));
+    }
+
+    #[test]
+    fn desktop_ctrl_g_toggles_goto_and_idun_ctrl_g_opens_help() {
+        let mut app = App::new(&[], false);
+        assert!(desktop_ctrl_g(&mut app));
+        assert!(app.goto_state.is_some());
+        assert!(desktop_ctrl_g(&mut app));
+        assert!(app.goto_state.is_none());
+
+        let mut idun = App::new(&[], true);
+        assert!(!desktop_ctrl_g(&mut idun));
+        assert!(idun.goto_state.is_none());
+        assert!(idun_ctrl(&mut idun, KeyCode::Char('g')));
+        assert!(idun.show_help);
+        assert!(idun.goto_state.is_none());
+    }
+
+    #[test]
+    fn ctrl_a_does_nothing_while_goto_is_open() {
+        let mut app = App::new(&[], false);
+        app.active_buffer_mut().insert("abc");
+        app.open_goto();
+        editor_ctrl_a(&mut app);
+        assert!(app.active_buffer().selection.is_none());
+        assert!(app.goto_state.is_some());
+    }
+
+    #[test]
+    fn goto_field_keys_edit_before_a_menu_and_esc_closes() {
+        let mut app = App::new(&[], false);
+        app.open_goto();
+        app.active_menu = Some("Tools".into());
+        assert!(handle_goto_key(&mut app, KeyCode::Char('1')));
+        assert!(handle_goto_key(&mut app, KeyCode::Char('2')));
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "12");
+        assert!(!handle_goto_key(&mut app, KeyCode::Enter));
+        assert!(app.goto_state.is_some());
+        app.active_menu = None;
+        assert!(handle_goto_key(&mut app, KeyCode::Backspace));
+        assert!(handle_goto_key(&mut app, KeyCode::Backspace));
+        assert!(handle_goto_key(&mut app, KeyCode::Char('2')));
+        *app.active_buffer_mut() = crate::buffer::Buffer::from_str("a\nb\n", None);
+        assert!(handle_goto_key(&mut app, KeyCode::Enter));
+        assert!(app.goto_state.is_none());
+        assert_eq!(
+            app.active_buffer().cursor,
+            app.active_buffer().rope.line_to_byte(1)
+        );
+
+        app.open_goto();
+        app.goto_insert_digit('3');
+        assert!(handle_goto_key(&mut app, KeyCode::Backspace));
+        assert!(app.goto_state.as_ref().unwrap().input.is_empty());
+        assert!(handle_goto_key(&mut app, KeyCode::Esc));
+        assert!(app.goto_state.is_none());
+    }
+
+    #[test]
+    fn goto_paste_does_not_reach_the_buffer() {
+        let mut app = App::new(&[], false);
+        app.active_buffer_mut().insert("x");
+        app.open_goto();
+        apply_bracketed_paste(&mut app, "a1b2");
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "12");
+        assert_eq!(app.active_buffer().rope.to_string(), "x");
+    }
+
+    #[test]
+    fn goto_bar_is_one_row_and_counts_as_modal() {
+        let mut app = App::new(&[], false);
+        assert_eq!(bottom_bar_rows(&app), 0);
+        app.open_goto();
+        assert_eq!(bottom_bar_rows(&app), 1);
+        assert!(any_modal_open(&app));
+        app.close_goto();
+        app.toggle_find();
+        assert_eq!(bottom_bar_rows(&app), 1);
+        let mut idun = App::new(&[], true);
+        idun.toggle_find();
+        assert_eq!(bottom_bar_rows(&idun), 2);
     }
 
     #[test]
