@@ -667,6 +667,53 @@ impl SpellCache {
             .unwrap_or(&[])
     }
 
+    /// Read-only replay from the plain parse store for a line outside `lines`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn misspellings_on_line_plain<L, B>(
+        &self,
+        engine: &SpellEngine,
+        highlighter: &SyntaxHighlighter,
+        line: usize,
+        kind: SpellKind,
+        line_at: &mut L,
+        line_byte: &mut B,
+    ) -> Vec<Range<usize>>
+    where
+        L: FnMut(usize) -> String,
+        B: FnMut(usize) -> usize,
+    {
+        if kind == SpellKind::Off {
+            return Vec::new();
+        }
+        let plain = match self.plain.as_ref() {
+            Some(plain) => plain,
+            None => return Vec::new(),
+        };
+        let (checkpoint, snap) = match plain
+            .checkpoints
+            .iter()
+            .rev()
+            .find(|(at, _)| *at <= line)
+            .map(|(at, snap)| (*at, snap.clone()))
+        {
+            Some(pair) => pair,
+            None => return Vec::new(),
+        };
+        misspellings_from_plain_checkpoint(
+            engine,
+            highlighter,
+            snap,
+            checkpoint,
+            line,
+            line.saturating_add(1),
+            kind,
+            line_at,
+            line_byte,
+        )
+        .pop()
+        .unwrap_or_default()
+    }
+
     #[allow(clippy::too_many_arguments)] // window key plus the two line callbacks
     pub fn sync<L, B>(
         &mut self,
@@ -920,6 +967,44 @@ where
 {
     let mut parse = snap.parse;
     let mut stack = snap.highlight.path;
+    let mut lines = Vec::with_capacity(end.saturating_sub(start));
+    for idx in checkpoint..end {
+        let raw = line_at(idx);
+        let regions = regions_on_line(&mut parse, &mut stack, &highlighter.syntax_set, &raw, kind);
+        if idx >= start {
+            let base = line_byte(idx);
+            let stripped_len = raw.trim_end_matches(['\n', '\r']).len();
+            let stripped = &raw[..stripped_len];
+            let misses = engine.misspellings_in(stripped, &regions);
+            lines.push(
+                misses
+                    .into_iter()
+                    .map(|range| (range.start + base)..(range.end + base))
+                    .collect(),
+            );
+        }
+    }
+    lines
+}
+
+#[allow(clippy::too_many_arguments)]
+fn misspellings_from_plain_checkpoint<L, B>(
+    engine: &SpellEngine,
+    highlighter: &SyntaxHighlighter,
+    snap: ParseSnapshot,
+    checkpoint: usize,
+    start: usize,
+    end: usize,
+    kind: SpellKind,
+    line_at: &mut L,
+    line_byte: &mut B,
+) -> Vec<Vec<Range<usize>>>
+where
+    L: FnMut(usize) -> String,
+    B: FnMut(usize) -> usize,
+{
+    let mut parse = snap.parse;
+    let mut stack = snap.stack;
     let mut lines = Vec::with_capacity(end.saturating_sub(start));
     for idx in checkpoint..end {
         let raw = line_at(idx);

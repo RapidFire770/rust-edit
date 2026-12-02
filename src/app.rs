@@ -2672,22 +2672,32 @@ impl App {
         if kind == crate::spellcheck::SpellKind::Off {
             return Vec::new();
         }
-        let Some((checkpoint, snap)) = highlight_cache.resume_at(line) else {
-            return Vec::new();
-        };
-        crate::spellcheck::misspellings_from_checkpoint(
+        if self.config.syntax_highlighting {
+            let Some((checkpoint, snap)) = highlight_cache.resume_at(line) else {
+                return Vec::new();
+            };
+            return crate::spellcheck::misspellings_from_checkpoint(
+                engine,
+                highlighter,
+                snap,
+                checkpoint,
+                line,
+                line + 1,
+                kind,
+                &mut |index| buf.line(index),
+                &mut |index| buf.rope.line_to_byte(index),
+            )
+            .pop()
+            .unwrap_or_default();
+        }
+        self.spell_cache.misspellings_on_line_plain(
             engine,
             highlighter,
-            snap,
-            checkpoint,
             line,
-            line + 1,
             kind,
             &mut |index| buf.line(index),
             &mut |index| buf.rope.line_to_byte(index),
         )
-        .pop()
-        .unwrap_or_default()
     }
 
     pub fn close_spelling(&mut self) {
@@ -5471,6 +5481,41 @@ mod tests {
         assert!(app.buffers[1].path.is_none());
         assert!(!app.buffers[1].is_initial);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn syntax_off_spell_on_f7_replays_plain_outside_window() {
+        let mut text = "// ok\n".repeat(149);
+        text.push_str("fn zzzxnotaword() {} // teh\n");
+        let misspell_line = 149usize;
+
+        let mut app = App::new(&[], false);
+        app.buffers[0].rope = ropey::Rope::from_str(&text);
+        app.buffers[0].language = crate::buffer::Language::Rust;
+        app.config.syntax_highlighting = false;
+        app.config.set_spellcheck(true);
+        app.apply_editor_viewport(10, 80);
+
+        let byte =
+            app.buffers[0].rope.line_to_byte(misspell_line) + "fn zzzxnotaword() {} // ".len();
+        app.active_buffer_mut().cursor = byte;
+        assert!(
+            !app.spell_cache.covers_line(misspell_line),
+            "caret line must sit outside the plain spell window"
+        );
+        assert!(app.highlight_cache.line_spans(0).is_none());
+
+        app.open_spelling();
+        let state = app
+            .spelling
+            .as_ref()
+            .expect("F7 must find teh via plain replay");
+        assert_eq!(state.word, "teh");
+        assert!(
+            state.suggestions.iter().any(|word| word == "the"),
+            "{:?}",
+            state.suggestions
+        );
     }
 
     #[test]
