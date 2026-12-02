@@ -1654,6 +1654,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
     app.configure_button_hover = None;
     app.themes_list_hover = None;
     app.themes_button_hover = None;
+    app.goto_go_hover = false;
     if let Some(spelling) = app.spelling.as_mut() {
         spelling.row_hover = None;
         spelling.button_hover = None;
@@ -1882,6 +1883,15 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
                     }
                 }
             }
+        }
+    }
+
+    if !app.idun && app.goto_state.is_some() {
+        let area = app_term_area(app);
+        let row = area.height.saturating_sub(2);
+        let range = crate::ui::goto::go_button_range(area.width as usize);
+        if y == row && range.contains(&(x as usize)) {
+            app.goto_go_hover = true;
         }
     }
 }
@@ -2251,6 +2261,16 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
                         PopupFocus::Spelling => handle_spelling_click(x, y, app),
                         PopupFocus::Dictionary => handle_dictionary_click(x, y, app),
                     }
+                    skip_editor = true;
+                }
+            }
+
+            if !skip_editor && app.goto_state.is_some() {
+                let area = app_term_area(app);
+                let row = area.height.saturating_sub(2);
+                let range = crate::ui::goto::go_button_range(area.width as usize);
+                if y as u16 == row && range.contains(&x) {
+                    app.goto_submit();
                     skip_editor = true;
                 }
             }
@@ -3974,7 +3994,10 @@ fn handle_menu_action(app: &mut App) {
         }
         "Paste" => app.paste(),
         "Select All" => app.active_buffer_mut().select_all(),
+        "Go to Line" => app.open_goto(),
         "Find & Replace" => {
+            app.goto_state = None;
+            app.goto_go_hover = false;
             if app.find_state.is_none() {
                 app.toggle_find();
             }
@@ -5535,7 +5558,7 @@ mod popup_mouse_focus_tests {
     }
 
     #[test]
-    fn tools_menu_find_opens_query_and_index_1_is_word_count() {
+    fn tools_menu_find_opens_query_and_index_2_is_word_count() {
         let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
         app.menu_selected = 0;
@@ -5548,28 +5571,92 @@ mod popup_mouse_focus_tests {
 
         let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 1;
+        app.menu_selected = 2;
         handle_menu_action(&mut app);
         assert!(app.show_word_count);
         assert!(app.find_state.is_none());
     }
 
     #[test]
-    fn tools_menu_spelling_is_index_7_and_dictionary_is_8() {
+    fn tools_menu_go_to_line_is_index_1() {
+        let mut app = App::new(&[], false);
+        app.toggle_find();
+        app.active_menu = Some("Tools".into());
+        app.menu_selected = 1;
+        handle_menu_action(&mut app);
+        assert!(app.find_state.is_none());
+        assert!(app.goto_state.is_some());
+
+        app.goto_insert_digit('4');
+        app.goto_state.as_mut().unwrap().rejected = true;
+        app.active_menu = Some("Tools".into());
+        app.menu_selected = 1;
+        handle_menu_action(&mut app);
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "4");
+        assert!(!app.goto_state.as_ref().unwrap().rejected);
+    }
+
+    #[test]
+    fn click_go_submits_and_an_editor_click_still_moves_the_caret() {
+        let mut app = App::new(&[], false);
+        app.frame_width.set(80);
+        app.frame_height.set(24);
+        *app.active_buffer_mut() = crate::buffer::Buffer::from_str("a\nb\nc\nd\ne", None);
+        app.apply_editor_viewport(20, 70);
+        app.editor_origin_x.set(0);
+        app.open_goto();
+        app.goto_insert_digit('5');
+        let row = app_term_area(&app).height.saturating_sub(2);
+        handle_mouse(left_down(24, row), &mut app);
+        assert!(app.goto_state.is_none());
+        assert_eq!(
+            app.active_buffer().cursor,
+            app.active_buffer().rope.line_to_byte(4)
+        );
+
+        app.open_goto();
+        app.active_buffer_mut().cursor = app.active_buffer().rope.len_bytes();
+        handle_mouse(left_down(6, crate::ui::layout::HEADER_ROWS), &mut app);
+        assert_eq!(app.active_buffer().cursor, 0);
+        assert!(app.goto_state.is_some());
+    }
+
+    #[test]
+    fn goto_button_hover_follows_the_pointer() {
+        let mut app = App::new(&[], false);
+        app.frame_width.set(80);
+        app.frame_height.set(24);
+        app.open_goto();
+        let row = app_term_area(&app).height.saturating_sub(2);
+        update_hover_states(24, row, &mut app);
+        assert!(app.goto_go_hover);
+        update_hover_states(0, row, &mut app);
+        assert!(!app.goto_go_hover);
+
+        let mut idun = App::new(&[], true);
+        idun.frame_width.set(80);
+        idun.frame_height.set(24);
+        idun.open_goto();
+        update_hover_states(24, row, &mut idun);
+        assert!(!idun.goto_go_hover);
+    }
+
+    #[test]
+    fn tools_menu_spelling_is_index_8_and_dictionary_is_9() {
         let mut app = App::new(&[], false);
         app.active_buffer_mut().language = crate::buffer::Language::Plain;
         app.active_buffer_mut().insert("zzzxnotaword");
         app.config.set_spellcheck(true);
         app.apply_editor_viewport(24, 80);
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 7;
+        app.menu_selected = 8;
         handle_menu_action(&mut app);
         assert!(app.spelling.is_some(), "{:?}", app.format_status);
         assert!(app.dictionary.is_none());
 
         let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 8;
+        app.menu_selected = 9;
         handle_menu_action(&mut app);
         assert!(app.dictionary.is_some());
         assert_eq!(app.popup_focus(), Some(PopupFocus::Dictionary));
@@ -5590,7 +5677,7 @@ mod popup_mouse_focus_tests {
         assert!(app.highlight_cache.line_spans(0).is_some());
 
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 4;
+        app.menu_selected = 5;
         handle_menu_action(&mut app);
         assert!(!app.config.syntax_highlighting);
         assert!(app.highlight_cache.line_spans(0).is_none());
@@ -5782,14 +5869,14 @@ mod popup_mouse_focus_tests {
         let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 9;
+        app.menu_selected = 10;
         handle_menu_action(&mut app);
         assert_eq!(app.left_panel, Some(PanelKind::Functions));
         assert_eq!(app.panel_focus, Some(Side::Left));
         assert!(app.right_panel.is_none());
 
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 10;
+        app.menu_selected = 11;
         handle_menu_action(&mut app);
         assert_eq!(app.right_panel, Some(PanelKind::Variables));
         assert_eq!(app.panel_focus, Some(Side::Right));
@@ -5800,7 +5887,7 @@ mod popup_mouse_focus_tests {
     fn plain_file_does_not_open_a_symbol_list() {
         let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 9;
+        app.menu_selected = 10;
         handle_menu_action(&mut app);
         assert!(app.left_panel.is_none());
         assert_eq!(
@@ -5817,7 +5904,7 @@ mod popup_mouse_focus_tests {
             crate::buffer::Buffer::from_str("fn main() {}\nlet count = 1;\n", None);
         app.symbol_override = Some(sample_symbols());
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 9;
+        app.menu_selected = 10;
         handle_menu_action(&mut app);
         let key = crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
         handle_panel_key(&key, &mut app);
@@ -5826,7 +5913,7 @@ mod popup_mouse_focus_tests {
         assert_eq!(app.left_panel, Some(PanelKind::Functions));
 
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 9;
+        app.menu_selected = 10;
         handle_menu_action(&mut app);
         assert_eq!(app.panel_focus, Some(Side::Left));
         let key = crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);

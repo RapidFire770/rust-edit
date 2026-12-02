@@ -305,8 +305,14 @@ pub fn tools_menu_items(idun: bool) -> Vec<String> {
         "Toggle Comment (Ctrl+/)"
     };
     let spelling = if idun { "Spelling" } else { "Spelling (F7)" };
+    let goto = if idun {
+        "Go to Line"
+    } else {
+        "Go to Line (Ctrl+G)"
+    };
     [
         "Find & Replace (Ctrl+F)",
+        goto,
         word_count,
         "Format Document",
         wrap,
@@ -775,6 +781,7 @@ mod tests {
         let tools = menu_items("Tools", true);
         for label in [
             "Find & Replace (Ctrl+F)",
+            "Go to Line",
             "Word Count",
             "Format Document",
             "Toggle Word Wrap",
@@ -791,6 +798,9 @@ mod tests {
         assert!(!tools.iter().any(|item| item.contains("Alt+")));
         assert!(!tools.iter().any(|item| item.contains("F7")));
         assert!(!tools.iter().any(|item| item.contains("Ctrl+/")));
+        assert!(!tools
+            .iter()
+            .any(|item| item.contains("Go to Line (Ctrl+G)")));
     }
 
     #[test]
@@ -800,6 +810,7 @@ mod tests {
             items,
             &[
                 "Find & Replace (Ctrl+F)",
+                "Go to Line (Ctrl+G)",
                 "Word Count (Alt+W)",
                 "Format Document",
                 "Toggle Word Wrap (Alt+Z)",
@@ -828,7 +839,7 @@ mod tests {
             settings_menu_items(false).len()
         );
         assert_eq!(menu_len("Edit", false), 6);
-        assert_eq!(menu_len("Tools", false), 11);
+        assert_eq!(menu_len("Tools", false), 12);
         assert_eq!(MENU_ORDER, ["File", "Edit", "Tools", "Settings"]);
     }
 
@@ -923,7 +934,7 @@ mod tests {
         assert_eq!(rect.x, 14);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 30);
-        assert_eq!(rect.height, 13);
+        assert_eq!(rect.height, 14);
     }
 
     #[test]
