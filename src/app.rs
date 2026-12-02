@@ -45,6 +45,8 @@ pub struct App {
     pub show_help: bool,
     pub clipboard: ClipboardWrapper,
     pub find_state: Option<FindState>,
+    pub goto_state: Option<crate::ui::goto::GotoState>,
+    pub goto_go_hover: bool,
     pub show_word_count: bool,
     pub word_count_text: String,
     pub info_popup_title: String,
@@ -369,6 +371,8 @@ impl App {
             show_help: false,
             clipboard: ClipboardWrapper::new(),
             find_state: None,
+            goto_state: None,
+            goto_go_hover: false,
             show_word_count: show_open_notice,
             word_count_text: open_notice_body,
             info_popup_title: if show_open_notice {
@@ -1801,6 +1805,8 @@ impl App {
     // --- Find & Replace (Sprint 2) ---
 
     pub fn toggle_find(&mut self) {
+        self.goto_state = None;
+        self.goto_go_hover = false;
         if self.find_state.is_some() {
             self.find_state = None;
         } else {
@@ -1815,6 +1821,101 @@ impl App {
             self.find_state = Some(fs);
             self.update_find_matches();
         }
+    }
+
+    pub fn open_goto(&mut self) {
+        self.find_state = None;
+        if self.idun {
+            self.close_side(crate::ui::side_panel::Side::Left);
+            self.close_side(crate::ui::side_panel::Side::Right);
+        } else {
+            self.panel_focus = None;
+        }
+        if self.goto_state.is_some() {
+            if let Some(state) = self.goto_state.as_mut() {
+                state.rejected = false;
+            }
+            return;
+        }
+        self.goto_state = Some(crate::ui::goto::GotoState::default());
+        self.goto_go_hover = false;
+    }
+
+    pub fn close_goto(&mut self) {
+        self.goto_state = None;
+        self.goto_go_hover = false;
+    }
+
+    pub fn toggle_goto(&mut self) {
+        if self.goto_state.is_some() {
+            self.close_goto();
+        } else {
+            self.open_goto();
+        }
+    }
+
+    pub fn goto_insert_digit(&mut self, ch: char) {
+        if !ch.is_ascii_digit() {
+            return;
+        }
+        if let Some(state) = self.goto_state.as_mut() {
+            state.input.push(ch);
+            state.rejected = false;
+        }
+    }
+
+    pub fn goto_backspace(&mut self) {
+        if let Some(state) = self.goto_state.as_mut() {
+            if state.input.pop().is_some() {
+                state.rejected = false;
+            }
+        }
+    }
+
+    pub fn goto_paste_digits(&mut self, text: &str) {
+        let extra: String = text.chars().filter(|ch| ch.is_ascii_digit()).collect();
+        if extra.is_empty() {
+            return;
+        }
+        if let Some(state) = self.goto_state.as_mut() {
+            state.input.push_str(&extra);
+            state.rejected = false;
+        }
+    }
+
+    pub fn goto_submit(&mut self) {
+        let Some(input) = self.goto_state.as_ref().map(|state| state.input.clone()) else {
+            return;
+        };
+        let parsed = crate::ui::goto::parse_line(&input);
+        let count = self.active_buffer().line_count();
+        let Some(n) = parsed.filter(|n| *n <= count) else {
+            if let Some(state) = self.goto_state.as_mut() {
+                state.rejected = true;
+                if parsed.is_none() {
+                    state.input.clear();
+                }
+            }
+            return;
+        };
+        let wrap = self.config.word_wrap;
+        {
+            let buf = self.active_buffer_mut();
+            buf.cursor = buf.rope.line_to_byte(n - 1);
+            buf.clear_selection();
+            buf.word_wrap = wrap;
+            if wrap {
+                buf.ensure_wrap_layout();
+                let vis = buf.visible_lines.max(1);
+                if let Some(layout) = buf.cached_wrap().cloned() {
+                    buf.ensure_cursor_visible_wrapped(&layout, vis);
+                }
+            } else {
+                let vis = buf.visible_lines.max(1);
+                buf.ensure_cursor_visible(vis);
+            }
+        }
+        self.close_goto();
     }
 
     /// Toggle word wrap on/off, persist the setting, and re-sync every buffer's
@@ -7272,5 +7373,137 @@ mod tests {
         let mut app = App::new(&[], false);
         app.open_idun_colors();
         assert!(!app.show_idun_colors);
+    }
+
+    #[test]
+    fn goto_jumps_to_the_start_of_the_line_and_rejects_a_missing_one() {
+        use crate::ui::side_panel::{PanelKind, Side};
+        let mut app = App::new(&[], false);
+        *app.active_buffer_mut() = crate::buffer::Buffer::from_str("a\nb\nc\nd\ne", None);
+        app.active_buffer_mut().selection = Some(0..1);
+        let generation = app.active_buffer().generation;
+        assert!(!app.active_buffer().can_undo());
+
+        app.goto_state = Some(crate::ui::goto::GotoState {
+            input: "5".into(),
+            rejected: false,
+        });
+        app.goto_submit();
+        let (cursor, last, generation_after, can_undo, selected) = {
+            let buf = app.active_buffer();
+            (
+                buf.cursor,
+                buf.rope.line_to_byte(4),
+                buf.generation,
+                buf.can_undo(),
+                buf.selection.clone(),
+            )
+        };
+        assert_eq!(cursor, last);
+        assert!(selected.is_none());
+        assert_eq!(generation_after, generation);
+        assert!(!can_undo);
+        assert!(app.goto_state.is_none());
+
+        app.open_goto();
+        app.goto_submit();
+        assert!(app.goto_state.as_ref().unwrap().rejected);
+        let still = {
+            let buf = app.active_buffer();
+            buf.rope.line_to_byte(4)
+        };
+        assert_eq!(app.active_buffer().cursor, still);
+
+        app.goto_state.as_mut().unwrap().input = "0".into();
+        app.goto_state.as_mut().unwrap().rejected = false;
+        app.goto_submit();
+        assert!(app.goto_state.as_ref().unwrap().rejected);
+
+        app.goto_insert_digit('4');
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "4");
+        assert!(!app.goto_state.as_ref().unwrap().rejected);
+
+        app.goto_state.as_mut().unwrap().rejected = true;
+        app.goto_backspace();
+        assert!(app.goto_state.as_ref().unwrap().input.is_empty());
+        assert!(!app.goto_state.as_ref().unwrap().rejected);
+        app.goto_state.as_mut().unwrap().rejected = true;
+        app.goto_backspace();
+        assert!(app.goto_state.as_ref().unwrap().rejected);
+
+        app.goto_paste_digits("a1b2");
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "12");
+        app.goto_state.as_mut().unwrap().rejected = true;
+        app.goto_paste_digits("abc");
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "12");
+        assert!(app.goto_state.as_ref().unwrap().rejected);
+
+        app.find_state = Some(crate::ui::find::FindState::new());
+        app.open_goto();
+        assert!(app.find_state.is_none());
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "12");
+        assert!(!app.goto_state.as_ref().unwrap().rejected);
+
+        app.toggle_find();
+        assert!(app.find_state.is_some());
+        assert!(app.goto_state.is_none());
+
+        app.symbol_override = Some(vec![crate::symbols::Symbol {
+            name: "main".into(),
+            kind: crate::symbols::SymbolKind::Function,
+            line: 0,
+            byte: 0,
+        }]);
+        app.toggle_symbol_list(PanelKind::Functions);
+        app.panel_focus = Some(Side::Left);
+        app.open_goto();
+        assert_eq!(app.left_panel, Some(PanelKind::Functions));
+        assert!(app.panel_focus.is_none());
+
+        let mut idun = App::new(&[], true);
+        idun.symbol_override = Some(vec![crate::symbols::Symbol {
+            name: "main".into(),
+            kind: crate::symbols::SymbolKind::Function,
+            line: 0,
+            byte: 0,
+        }]);
+        idun.toggle_symbol_list(PanelKind::Functions);
+        assert!(idun.left_panel.is_some());
+        idun.open_goto();
+        assert!(idun.left_panel.is_none());
+        assert!(idun.right_panel.is_none());
+        assert!(idun.goto_state.is_some());
+    }
+
+    #[test]
+    fn goto_stays_across_tabs_and_wrap_scrolls_to_the_line() {
+        let mut app = App::new(&[], false);
+        app.open_goto();
+        app.goto_insert_digit('1');
+        app.new_tab();
+        assert_eq!(app.active, 1);
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "1");
+        app.goto_submit();
+        assert!(app.goto_state.is_none());
+        assert_eq!(app.active_buffer().cursor, 0);
+
+        let mut app = App::new(&[], false);
+        let text: String = (0..30).map(|i| format!("line{i}\n")).collect();
+        *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&text, None);
+        app.config.word_wrap = true;
+        app.active_buffer_mut().visible_lines = 5;
+        app.active_buffer_mut().visible_width = 40;
+        app.goto_state = Some(crate::ui::goto::GotoState {
+            input: "30".into(),
+            rejected: false,
+        });
+        app.goto_submit();
+        let (cursor, target, scroll) = {
+            let buf = app.active_buffer();
+            (buf.cursor, buf.rope.line_to_byte(29), buf.scroll_offset.0)
+        };
+        assert_eq!(cursor, target);
+        assert!(scroll > 0);
+        assert!(app.goto_state.is_none());
     }
 }
