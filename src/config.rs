@@ -121,6 +121,9 @@ pub struct Config {
     /// Underline misspellings and offer dictionary suggestions. Default off.
     pub spellcheck: bool,
 
+    /// Color code with syntect. Default on. Off paints plain text and skips that parse.
+    pub syntax_highlighting: bool,
+
     /// Idun C64 terminal mode: `"auto"`, `"on"`, or `"off"`. Default `"auto"`.
     pub idun: String,
 
@@ -140,6 +143,7 @@ impl Default for Config {
             recent_projects: Vec::new(),
             auto_reload_all: false,
             spellcheck: false,
+            syntax_highlighting: true,
             idun: "auto".to_string(),
             idun_colors: IdunColors::default(),
         }
@@ -221,6 +225,13 @@ impl Config {
     /// Toggle spellcheck and persist (except in tests).
     pub fn set_spellcheck(&mut self, on: bool) {
         self.spellcheck = on;
+        #[cfg(not(test))]
+        self.save();
+    }
+
+    /// Toggle syntax highlighting and persist (except in tests).
+    pub fn set_syntax_highlighting(&mut self, on: bool) {
+        self.syntax_highlighting = on;
         #[cfg(not(test))]
         self.save();
     }
@@ -525,6 +536,28 @@ mod tests {
     }
 
     #[test]
+    fn syntax_highlighting_defaults_true_and_roundtrips() {
+        let cfg = Config::from_toml_str(
+            "tab_size = 4\ntheme = \"dark-red\"\nshow_line_numbers = true\nword_wrap = false\n",
+        )
+        .unwrap();
+        assert!(cfg.syntax_highlighting);
+
+        let mut cfg = Config::default();
+        assert!(cfg.syntax_highlighting);
+        cfg.syntax_highlighting = false;
+        let saved = toml::to_string(&cfg).unwrap();
+        assert!(!Config::from_toml_str(&saved).unwrap().syntax_highlighting);
+        cfg.syntax_highlighting = true;
+        let saved = toml::to_string(&cfg).unwrap();
+        assert!(Config::from_toml_str(&saved).unwrap().syntax_highlighting);
+
+        let mut cfg = Config::default();
+        cfg.set_syntax_highlighting(false);
+        assert!(!cfg.syntax_highlighting);
+    }
+
+    #[test]
     fn partial_toml_keeps_present_fields_and_defaults_the_rest() {
         let cfg: Config =
             toml::from_str("theme = \"light\"\nrecent_files = [\"/tmp/a.rs\"]\n").unwrap();
@@ -536,6 +569,7 @@ mod tests {
         assert_eq!(cfg.word_wrap, def.word_wrap);
         assert_eq!(cfg.auto_reload_all, def.auto_reload_all);
         assert_eq!(cfg.spellcheck, def.spellcheck);
+        assert!(cfg.syntax_highlighting);
     }
 
     #[test]
