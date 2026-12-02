@@ -8,6 +8,6 @@
   <!-- Left gray sidebar with rounded bottom-left corner -->
   <path d="M 0 102 H 77 V 512 H 64 A 64 64 0 0 1 0 448 Z" fill="#2A2A2A"/>
 
-  <!-- RE monogram -->
-  <text x="294" y="340" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="220" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="middle">RE</text>
+  <!-- RE monogram. Outlined so the letters stay centered when a viewer ignores baseline alignment or picks a different font. -->
+  <path fill="#FFFFFF" d="M 257.332 382.679 l -35.127 -57.471 h -37.168 v 57.471 H 153.348 V 231.321 h 75.625 q 27.07 0 41.787 11.709 q 14.717 11.602 14.717 33.408 q 0 15.898 -9.023 27.5 q -9.023 11.494 -24.385 15.146 l 40.928 63.594 z m -3.76 -104.951 q 0 -21.807 -27.93 -21.807 h -40.605 v 44.688 h 41.465 q 13.32 0 20.195 -6.016 q 6.875 -6.016 6.875 -16.865 z m 58.652 104.951 V 231.321 H 431.248 V 255.813 h -87.334 v 38.027 h 80.781 v 24.492 h -80.781 v 39.854 h 91.738 v 24.492 z"/>
 </svg>
