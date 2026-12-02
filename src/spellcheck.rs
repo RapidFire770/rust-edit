@@ -601,14 +601,31 @@ fn checkable_regions(
         .collect()
 }
 
+#[derive(Clone)]
+struct ParseSnapshot {
+    parse: ParseState,
+    stack: ScopeStack,
+}
+
+struct PlainParse {
+    language: Language,
+    generation: u64,
+    source: u64,
+    checkpoints: Vec<(usize, ParseSnapshot)>,
+    covered_start: usize,
+    covered_end: usize,
+    lines_parsed: usize,
+}
+
 /// Misspelling ranges for the highlight cache's current window.
 /// Keyed like the highlight cache plus the window, so a scroll that stays
 /// inside the overscan does not reparse.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SpellCache {
     key: Option<(Language, u64, u64, usize, usize)>,
     start_line: usize,
     lines: Vec<Vec<Range<usize>>>,
+    plain: Option<PlainParse>,
 }
 
 impl SpellCache {
@@ -616,6 +633,26 @@ impl SpellCache {
         self.key = None;
         self.start_line = 0;
         self.lines.clear();
+        self.plain = None;
+    }
+
+    pub fn drop_plain(&mut self) {
+        self.plain = None;
+    }
+
+    #[cfg(test)]
+    pub fn plain_lines_parsed(&self) -> usize {
+        self.plain
+            .as_ref()
+            .map(|plain| plain.lines_parsed)
+            .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub fn reset_plain_parse_counter(&mut self) {
+        if let Some(plain) = self.plain.as_mut() {
+            plain.lines_parsed = 0;
+        }
     }
 
     pub fn covers_line(&self, line: usize) -> bool {
@@ -675,6 +712,199 @@ impl SpellCache {
         );
         self.key = Some(key);
         self.start_line = start;
+    }
+
+    #[allow(clippy::too_many_arguments)] // window, edit flags, and the two line callbacks
+    pub fn sync_plain<L, B>(
+        &mut self,
+        engine: &SpellEngine,
+        highlighter: &SyntaxHighlighter,
+        language: Language,
+        generation: u64,
+        source: u64,
+        n_lines: usize,
+        view_start: usize,
+        view_count: usize,
+        edit_from: Option<usize>,
+        full: bool,
+        mut line_at: L,
+        mut line_byte: B,
+    ) where
+        L: FnMut(usize) -> String,
+        B: FnMut(usize) -> usize,
+    {
+        use crate::highlight_cache::{overscan_lines, CHECKPOINT_INTERVAL};
+
+        let overscan = overscan_lines(view_count);
+        let desired_start = view_start.saturating_sub(overscan);
+        let desired_end = n_lines.min(
+            view_start
+                .saturating_add(view_count)
+                .saturating_add(overscan),
+        );
+        let kind = spell_kind(language);
+        if n_lines == 0 || view_count == 0 || desired_start >= desired_end || kind == SpellKind::Off
+        {
+            self.key = Some((language, generation, source, desired_start, desired_end));
+            self.start_line = desired_start;
+            self.lines = vec![Vec::new(); desired_end.saturating_sub(desired_start)];
+            self.plain = None;
+            return;
+        }
+
+        let same_doc = self
+            .plain
+            .as_ref()
+            .is_some_and(|plain| plain.language == language && plain.source == source);
+        let same_gen = self
+            .plain
+            .as_ref()
+            .is_some_and(|plain| plain.generation == generation);
+        // A same-generation scroll passes edit_from None. That must fall through
+        // with the checkpoints kept. The drop branch is only for a different
+        // document, a full rebuild, or a generation change with no edit line.
+        if same_doc && same_gen {
+            let covered = self.plain.as_ref().is_some_and(|plain| {
+                plain.covered_start <= desired_start && plain.covered_end >= desired_end
+            });
+            if covered {
+                return;
+            }
+        } else if !same_doc || full || edit_from.is_none() {
+            self.plain = None;
+        } else if let Some(line) = edit_from {
+            if let Some(plain) = self.plain.as_mut() {
+                plain.checkpoints.retain(|(at, _)| *at <= line);
+                plain.covered_start = 0;
+                plain.covered_end = 0;
+                plain.generation = generation;
+            }
+        }
+
+        if self.plain.is_none() {
+            self.plain = Some(PlainParse {
+                language,
+                generation,
+                source,
+                checkpoints: Vec::new(),
+                covered_start: 0,
+                covered_end: 0,
+                lines_parsed: 0,
+            });
+        }
+        {
+            let plain = self.plain.as_mut().expect("plain store just inserted");
+            plain.language = language;
+            plain.generation = generation;
+            plain.source = source;
+            if plain.checkpoints.first().is_none_or(|(at, _)| *at != 0) {
+                let snap = highlighter.initial_snapshot(language);
+                plain.checkpoints.insert(
+                    0,
+                    (
+                        0,
+                        ParseSnapshot {
+                            parse: snap.parse,
+                            stack: snap.highlight.path,
+                        },
+                    ),
+                );
+            }
+        }
+
+        let extend_down = self.plain.as_ref().is_some_and(|plain| {
+            plain.covered_end > desired_start
+                && plain.covered_start <= desired_start
+                && desired_end > plain.covered_end
+        });
+        let resume_line = if extend_down {
+            self.plain.as_ref().expect("plain store").covered_end
+        } else {
+            desired_start
+        };
+        let (cp_line, snap) = {
+            let plain = self.plain.as_ref().expect("plain store");
+            plain
+                .checkpoints
+                .iter()
+                .rev()
+                .find(|(at, _)| *at <= resume_line)
+                .map(|(at, snap)| (*at, snap.clone()))
+                .expect("checkpoint 0 is seeded")
+        };
+        let extend_tail = extend_down.then(|| {
+            self.plain
+                .as_ref()
+                .expect("plain store")
+                .covered_end
+        });
+        let mut parse = snap.parse;
+        let mut stack = snap.stack;
+        let mut produced = if let Some(tail) = extend_tail {
+            if self.start_line == desired_start {
+                let keep = tail.saturating_sub(desired_start);
+                if self.lines.len() >= keep {
+                    self.lines[..keep].to_vec()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        let mut line = cp_line;
+        while line < desired_end {
+            let next_boundary = line
+                .saturating_div(CHECKPOINT_INTERVAL)
+                .saturating_add(1)
+                .saturating_mul(CHECKPOINT_INTERVAL);
+            let chunk_end = next_boundary.min(desired_end);
+            for idx in line..chunk_end {
+                let raw = line_at(idx);
+                let regions = regions_on_line(
+                    &mut parse,
+                    &mut stack,
+                    &highlighter.syntax_set,
+                    &raw,
+                    kind,
+                );
+                self.plain.as_mut().expect("plain store").lines_parsed += 1;
+                if idx >= desired_start
+                    && extend_tail.is_none_or(|tail| idx >= tail)
+                {
+                    let base = line_byte(idx);
+                    let stripped_len = raw.trim_end_matches(['\n', '\r']).len();
+                    let stripped = &raw[..stripped_len];
+                    let misses = engine.misspellings_in(stripped, &regions);
+                    produced.push(
+                        misses
+                            .into_iter()
+                            .map(|range| (range.start + base)..(range.end + base))
+                            .collect(),
+                    );
+                }
+            }
+            if chunk_end > 0 && chunk_end.is_multiple_of(CHECKPOINT_INTERVAL) {
+                let stored = ParseSnapshot {
+                    parse: parse.clone(),
+                    stack: stack.clone(),
+                };
+                let plain = self.plain.as_mut().expect("plain store");
+                match plain.checkpoints.binary_search_by_key(&chunk_end, |c| c.0) {
+                    Ok(i) => plain.checkpoints[i].1 = stored,
+                    Err(i) => plain.checkpoints.insert(i, (chunk_end, stored)),
+                }
+            }
+            line = chunk_end;
+        }
+        self.lines = produced;
+        self.start_line = desired_start;
+        self.key = Some((language, generation, source, desired_start, desired_end));
+        let plain = self.plain.as_mut().expect("plain store");
+        plain.covered_start = desired_start;
+        plain.covered_end = desired_end;
     }
 }
 
@@ -1069,6 +1299,158 @@ mod tests {
             omit_held_misspelling(&ranges, Some(&hyphen), 4, Duration::from_millis(1)),
             vec![0..5]
         );
+    }
+
+    #[test]
+    fn plain_spell_underlines_a_comment_and_skips_an_identifier() {
+        let highlighter = SyntaxHighlighter::new();
+        let engine = engine();
+        let line = "fn zzzxnotaword() {} // teh";
+        let mut cache = SpellCache::default();
+        cache.sync_plain(
+            &engine,
+            &highlighter,
+            Language::Rust,
+            1,
+            7,
+            1,
+            0,
+            1,
+            None,
+            false,
+            |_| line.to_string(),
+            |_| 0,
+        );
+        let words: Vec<&str> = cache
+            .line_ranges(0)
+            .iter()
+            .map(|range| &line[range.clone()])
+            .collect();
+        assert!(words.contains(&"teh"), "{words:?}");
+        assert!(
+            !words.contains(&"zzzxnotaword"),
+            "{words:?}"
+        );
+    }
+
+    #[test]
+    fn plain_spell_scroll_does_not_start_at_line_zero() {
+        let highlighter = SyntaxHighlighter::new();
+        let engine = engine();
+        let lines: Vec<String> = (0..120).map(|i| format!("// line {i}")).collect();
+        let mut cache = SpellCache::default();
+        let sync_at = |cache: &mut SpellCache, view: usize, gen: u64| {
+            let mut seen = Vec::new();
+            cache.sync_plain(
+                &engine,
+                &highlighter,
+                Language::Rust,
+                gen,
+                7,
+                lines.len(),
+                view,
+                10,
+                None,
+                false,
+                |i| {
+                    seen.push(i);
+                    lines[i].clone()
+                },
+                |_| 0,
+            );
+            seen
+        };
+        sync_at(&mut cache, 0, 1);
+        cache.reset_plain_parse_counter();
+        let again = sync_at(&mut cache, 0, 1);
+        assert!(again.is_empty(), "same window parsed {again:?}");
+        assert_eq!(cache.plain_lines_parsed(), 0);
+        let scrolled = sync_at(&mut cache, 5, 1);
+        let first = scrolled.iter().copied().min().unwrap();
+        assert!(first >= 64, "replayed from line {first}");
+    }
+
+    #[test]
+    fn plain_spell_edit_drops_checkpoints_after_the_line() {
+        let highlighter = SyntaxHighlighter::new();
+        let engine = engine();
+        let lines: Vec<String> = (0..300).map(|i| format!("// line {i}")).collect();
+        let mut cache = SpellCache::default();
+        cache.sync_plain(
+            &engine,
+            &highlighter,
+            Language::Rust,
+            1,
+            7,
+            lines.len(),
+            200,
+            10,
+            None,
+            false,
+            |i| lines[i].clone(),
+            |_| 0,
+        );
+        let mut seen = Vec::new();
+        cache.sync_plain(
+            &engine,
+            &highlighter,
+            Language::Rust,
+            2,
+            7,
+            lines.len(),
+            200,
+            10,
+            Some(100),
+            false,
+            |i| {
+                seen.push(i);
+                lines[i].clone()
+            },
+            |_| 0,
+        );
+        let first = seen.iter().copied().min().unwrap();
+        assert_eq!(first, 64, "stale checkpoint would resume at 128, saw {first}");
+    }
+
+    #[test]
+    fn plain_spell_full_rebuild_starts_at_line_zero() {
+        let highlighter = SyntaxHighlighter::new();
+        let engine = engine();
+        let lines: Vec<String> = (0..300).map(|i| format!("// line {i}")).collect();
+        let mut cache = SpellCache::default();
+        cache.sync_plain(
+            &engine,
+            &highlighter,
+            Language::Rust,
+            1,
+            7,
+            lines.len(),
+            200,
+            10,
+            None,
+            false,
+            |i| lines[i].clone(),
+            |_| 0,
+        );
+        let mut seen = Vec::new();
+        cache.sync_plain(
+            &engine,
+            &highlighter,
+            Language::Rust,
+            2,
+            7,
+            lines.len(),
+            200,
+            10,
+            None,
+            true,
+            |i| {
+                seen.push(i);
+                lines[i].clone()
+            },
+            |_| 0,
+        );
+        assert_eq!(seen.iter().copied().min(), Some(0));
     }
 
     #[test]

@@ -6,10 +6,10 @@ use ratatui::text::Span;
 use crate::buffer::Language;
 use crate::syntax::{HighlightSnapshot, SyntaxHighlighter};
 
-const CHECKPOINT_INTERVAL: usize = 64;
+pub(crate) const CHECKPOINT_INTERVAL: usize = 64;
 
-fn overscan_lines(view_count: usize) -> usize {
-    view_count.saturating_mul(3).max(64)
+pub(crate) fn overscan_lines(view_count: usize) -> usize {
+    view_count.saturating_mul(3).max(CHECKPOINT_INTERVAL)
 }
 
 pub struct HighlightCache {

@@ -2384,7 +2384,9 @@ impl App {
     pub fn toggle_syntax_highlighting(&mut self) {
         let on = !self.config.syntax_highlighting;
         self.config.set_syntax_highlighting(on);
-        if !on {
+        if on {
+            self.spell_cache.drop_plain();
+        } else {
             self.highlight_cache.invalidate();
         }
     }
@@ -2418,6 +2420,47 @@ impl App {
                     return;
                 }
             }
+        }
+        if !self.config.syntax_highlighting {
+            let App {
+                spell_engine,
+                spell_cache,
+                highlighter,
+                buffers,
+                active,
+                ..
+            } = self;
+            let Some(engine) = spell_engine.as_ref() else {
+                return;
+            };
+            let buf = &buffers[*active];
+            let edit_from = buf.local_edit_from;
+            let full = buf.force_rehighlight;
+            let n_lines = buf.line_count();
+            let (view_start, view_count) = if buf.word_wrap {
+                let layout = buf
+                    .cached_wrap()
+                    .expect("apply_editor_viewport fills the wrap cache before spell");
+                crate::wrap::logical_window(layout, buf.scroll_offset.0, buf.visible_lines.max(1))
+            } else {
+                (buf.scroll_offset.0, buf.visible_lines.max(1))
+            };
+            spell_cache.sync_plain(
+                engine,
+                highlighter,
+                buf.language,
+                buf.generation,
+                buf.id,
+                n_lines,
+                view_start,
+                view_count,
+                edit_from,
+                full,
+                |index| buffers[*active].line(index),
+                |index| buffers[*active].rope.line_to_byte(index),
+            );
+            self.clear_highlight_edit_flags();
+            return;
         }
         let App {
             spell_engine,
@@ -5428,6 +5471,28 @@ mod tests {
         assert!(app.buffers[1].path.is_none());
         assert!(!app.buffers[1].is_initial);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn syntax_off_spell_on_marks_a_rust_comment() {
+        let mut app = App::new(&[], false);
+        app.buffers[0].rope = ropey::Rope::from_str("fn zzzxnotaword() {} // teh\n");
+        app.buffers[0].language = crate::buffer::Language::Rust;
+        app.config.syntax_highlighting = false;
+        app.config.set_spellcheck(true);
+        app.active_buffer_mut().local_edit_from = Some(0);
+        app.apply_editor_viewport(10, 80);
+        let line = "fn zzzxnotaword() {} // teh";
+        let words: Vec<&str> = app
+            .spell_cache
+            .line_ranges(0)
+            .iter()
+            .map(|range| &line[range.clone()])
+            .collect();
+        assert!(words.contains(&"teh"), "{words:?}");
+        assert!(!words.iter().any(|word| word.contains("zzzx")));
+        assert!(app.highlight_cache.line_spans(0).is_none());
+        assert!(app.active_buffer().local_edit_from.is_none());
     }
 
     #[test]
