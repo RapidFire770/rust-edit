@@ -1,7 +1,7 @@
 # Idun full-screen list frame
 
 **Date:** 1 December 2026
-**Status:** Design, not implemented
+**Status:** Implemented
 **Amends:** `docs/superpowers/specs/2026-11-28-idun-compat-design.md`
 
 Function List, Variables List, and the project tree already cover the whole terminal in Idun mode. The header still paints `[>]` or `[<]`, and Left, Right, `[`, and `]` still move or resize the list. The only visible result of a move is the `|` jumping from one edge of the screen to the other. A resize changes a width this mode never draws, and it swallows `[` and `]` so the list stays open.

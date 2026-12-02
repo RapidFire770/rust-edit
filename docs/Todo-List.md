@@ -12,7 +12,7 @@
 - [x] The text cursor does not appear in many of the popup text entry fields making it hard to tell if the text field is selected and able to be typed into.
 - [x] The Open project folder popup does not allow the arrow/cursor keys to move between the Browser, Clear, Up, Use Folder, Hidden. Recent and Cancel buttons when they are in focus for both the regular and Idun cartridge compat modes.
 - [x] In Idun mode the find bar does not show the options for [c]case [x]regex [w]word so the user does not have any indication they are usable or can be turned on and off. Need a way to display those to the user and when each option is active like in the main mode of the program. Possibly have the find bar take up 2 rows at the bottom of the screen instead of one so that those options are able to display.
-- [ ] In idun mode the [<] and [>] buttons and cursor key movement option to move a sidebar from one side to the other should be disabled as those sidebars are full screen windows when open so the user cannot actually move them from one side to the other. All the user can see when using the cursor key to move the sidebar is the boarder move from one side of the screen to the other.
+- [x] In idun mode the [<] and [>] buttons and cursor key movement option to move a sidebar from one side to the other should be disabled as those sidebars are full screen windows when open so the user cannot actually move them from one side to the other. All the user can see when using the cursor key to move the sidebar is the boarder move from one side of the screen to the other.
 
 ### Major:
 

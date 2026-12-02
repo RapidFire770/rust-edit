@@ -3983,6 +3983,14 @@ fn handle_panel_key(key: &crossterm::event::KeyEvent, app: &mut App) -> bool {
     let Some(side) = app.panel_focus else {
         return false;
     };
+    if app.idun
+        && matches!(
+            key.code,
+            KeyCode::Left | KeyCode::Right | KeyCode::Char('[') | KeyCode::Char(']')
+        )
+    {
+        return true;
+    }
     match key.code {
         KeyCode::Up | KeyCode::Char('k') => {
             app.nudge_focused_list(-1);
@@ -5531,6 +5539,32 @@ mod popup_mouse_focus_tests {
         handle_panel_key(&esc, &mut app);
         assert!(app.left_panel.is_none());
         assert!(app.panel_focus.is_none());
+    }
+
+    #[test]
+    fn idun_list_ignores_move_and_resize_keys() {
+        use crate::ui::side_panel::{PanelKind, Side, PANEL_COLS};
+        let mut app = App::new(&[], true);
+        app.symbol_override = Some(sample_symbols());
+        app.toggle_symbol_list(PanelKind::Functions);
+        assert_eq!(app.left_panel, Some(PanelKind::Functions));
+        assert_eq!(app.panel_focus, Some(Side::Left));
+        let width = app.panel_widths.get(PanelKind::Functions);
+        assert_eq!(width, PANEL_COLS);
+        for code in [
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Char('['),
+            KeyCode::Char(']'),
+        ] {
+            let key = crossterm::event::KeyEvent::new(code, KeyModifiers::NONE);
+            assert!(handle_panel_key(&key, &mut app));
+            assert_eq!(app.left_panel, Some(PanelKind::Functions));
+            assert!(app.right_panel.is_none());
+            assert_eq!(app.panel_focus, Some(Side::Left));
+            assert_eq!(app.panel_widths.get(PanelKind::Functions), width);
+            assert_eq!(app.active_buffer().text(), "");
+        }
     }
 
     #[test]
