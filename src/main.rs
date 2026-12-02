@@ -595,7 +595,7 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
     }
 
     if let Some((side, kind)) = idun_open_panel(app) {
-        let geom = crate::ui::side_panel::panel_geom(area, side);
+        let geom = crate::ui::side_panel::panel_geom(area, side, app.idun);
         let nav = match kind {
             crate::ui::side_panel::PanelKind::Functions => app.function_nav,
             crate::ui::side_panel::PanelKind::Variables => app.variable_nav,
@@ -4056,7 +4056,7 @@ fn panel_click(app: &mut App, x: u16, y: u16) -> bool {
         if !point_in(rect, x, y) {
             continue;
         }
-        let geom = panel_geom(rect, side);
+        let geom = panel_geom(rect, side, app.idun);
         match hit_test(geom, x, y) {
             PanelHit::Move => app.move_panel(side, side.other()),
             PanelHit::Close => app.close_side(side),
@@ -4093,7 +4093,9 @@ fn render_side_panel(
     kind: crate::ui::side_panel::PanelKind,
 ) {
     if kind == crate::ui::side_panel::PanelKind::Project {
-        let viewport = crate::ui::side_panel::panel_geom(rect, side).list.height as usize;
+        let viewport = crate::ui::side_panel::panel_geom(rect, side, app.idun)
+            .list
+            .height as usize;
         let rows = app.project_flat_rows();
         let len = rows.len();
         if len == 0 {
@@ -4126,7 +4128,9 @@ fn render_side_panel(
         );
         return;
     }
-    let viewport = crate::ui::side_panel::panel_geom(rect, side).list.height as usize;
+    let viewport = crate::ui::side_panel::panel_geom(rect, side, app.idun)
+        .list
+        .height as usize;
     app.sync_open_list(kind, viewport);
     let rows = app.list_rows(kind);
     let nav = match kind {

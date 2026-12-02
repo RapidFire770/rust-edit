@@ -62,12 +62,13 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let geom = panel_geom(area, side);
+    let idun = theme.name == "idun";
+    let geom = panel_geom(area, side, idun);
     let body = theme.editor_bg_style();
     f.render_widget(Paragraph::new("").style(body), area);
 
     if geom.header.width > 0 && geom.header.height > 0 {
-        let label = header_label(title, side, geom.header.width as usize);
+        let label = header_label(title, side, geom.header.width as usize, !idun);
         f.render_widget(
             Paragraph::new(label).style(side_panel::panel_header_style(theme, focused)),
             geom.header,
@@ -76,7 +77,6 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
 
     let width = geom.list.width as usize;
     let viewport = geom.list.height as usize;
-    let idun = theme.name == "idun";
     let clip = if idun { '>' } else { '…' };
     let selected_style = if idun {
         Style::default().fg(Color::White)
@@ -138,15 +138,7 @@ pub fn render_project(f: &mut Frame, area: Rect, view: ProjectView<'_>, theme: &
         crate::ui::scrollbar::render(f, geom.scrollbar, bar, theme);
     }
 
-    let sep = if idun { "|" } else { "│" };
-    let sep_lines: Vec<Line> = (0..area.height).map(|_| Line::from(sep)).collect();
-    let sep_style = Style::default()
-        .fg(Color::from(&theme.line_number_fg))
-        .bg(Color::from(&theme.editor_bg));
-    f.render_widget(
-        Paragraph::new(sep_lines).style(sep_style),
-        Rect::new(geom.separator_x, area.y, 1, area.height),
-    );
+    side_panel::paint_rules(f, area, geom, theme, idun);
 }
 
 #[cfg(test)]

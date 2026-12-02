@@ -1461,7 +1461,7 @@ impl App {
             crate::ui::side_panel::Side::Left => self.left_panel_area.get(),
             crate::ui::side_panel::Side::Right => self.right_panel_area.get(),
         };
-        let geom = crate::ui::side_panel::panel_geom(rect, side);
+        let geom = crate::ui::side_panel::panel_geom(rect, side, self.idun);
         let len = self.panel_row_count(kind);
         let viewport = geom.list.height as usize;
         let bar = crate::ui::scrollbar::OverflowBar {
@@ -1482,7 +1482,9 @@ impl App {
             crate::ui::side_panel::Side::Left => self.left_panel_area.get(),
             crate::ui::side_panel::Side::Right => self.right_panel_area.get(),
         };
-        crate::ui::side_panel::panel_geom(rect, side).list.height as usize
+        crate::ui::side_panel::panel_geom(rect, side, self.idun)
+            .list
+            .height as usize
     }
 
     /// Apply the current editor viewport to every buffer, clamp scroll, and

@@ -300,6 +300,8 @@ pub fn split_editor_band(
 pub struct PanelGeom {
     pub outer: Rect,
     pub separator_x: u16,
+    /// Left `|` of an Idun full-screen list. Desktop panels leave this `None`.
+    pub frame_x: Option<u16>,
     pub content: Rect,
     pub scrollbar: Rect,
     pub header: Rect,
@@ -309,18 +311,29 @@ pub struct PanelGeom {
     pub close_button: (u16, u16),
 }
 
-/// Left panel: names, scrollbar, then `│`. Right panel: `│`, names, scrollbar.
-pub fn panel_geom(outer: Rect, side: Side) -> PanelGeom {
-    let (separator_x, content_x, scrollbar_x, inner_w) = match side {
-        Side::Left => {
-            let sep = outer.x.saturating_add(outer.width.saturating_sub(1));
-            let bar = outer.x.saturating_add(outer.width.saturating_sub(2));
-            (sep, outer.x, bar, outer.width.saturating_sub(2))
-        }
-        Side::Right => {
-            let content_x = outer.x.saturating_add(1);
-            let bar = outer.x.saturating_add(outer.width.saturating_sub(1));
-            (outer.x, content_x, bar, outer.width.saturating_sub(2))
+/// Desktop left: names, scrollbar, then `│`. Desktop right: `│`, names, scrollbar.
+/// Idun: `|`, names, scrollbar, `|`, and the side argument does not move those columns.
+pub fn panel_geom(outer: Rect, side: Side, idun: bool) -> PanelGeom {
+    let (separator_x, content_x, scrollbar_x, inner_w, frame_x) = if idun {
+        (
+            outer.x.saturating_add(outer.width.saturating_sub(1)),
+            outer.x.saturating_add(1),
+            outer.x.saturating_add(outer.width.saturating_sub(2)),
+            outer.width.saturating_sub(3),
+            Some(outer.x),
+        )
+    } else {
+        match side {
+            Side::Left => {
+                let sep = outer.x.saturating_add(outer.width.saturating_sub(1));
+                let bar = outer.x.saturating_add(outer.width.saturating_sub(2));
+                (sep, outer.x, bar, outer.width.saturating_sub(2), None)
+            }
+            Side::Right => {
+                let content_x = outer.x.saturating_add(1);
+                let bar = outer.x.saturating_add(outer.width.saturating_sub(1));
+                (outer.x, content_x, bar, outer.width.saturating_sub(2), None)
+            }
         }
     };
     let content = Rect::new(content_x, outer.y, inner_w, outer.height);
@@ -339,10 +352,11 @@ pub fn panel_geom(outer: Rect, side: Side) -> PanelGeom {
         u16::from(outer.width >= 2 && list_h > 0),
         list_h,
     );
-    let (move_button, close_button) = header_buttons(header);
+    let (move_button, close_button) = header_buttons(header, !idun);
     PanelGeom {
         outer,
         separator_x,
+        frame_x,
         content,
         scrollbar,
         header,
@@ -352,23 +366,31 @@ pub fn panel_geom(outer: Rect, side: Side) -> PanelGeom {
     }
 }
 
-fn header_buttons(header: Rect) -> ((u16, u16), (u16, u16)) {
+fn header_buttons(header: Rect, show_move: bool) -> ((u16, u16), (u16, u16)) {
     let right = header.x.saturating_add(header.width);
     let close_w = BUTTON_COLS.min(header.width);
-    let move_w = BUTTON_COLS.min(header.width.saturating_sub(close_w));
+    let move_w = if show_move {
+        BUTTON_COLS.min(header.width.saturating_sub(close_w))
+    } else {
+        0
+    };
     let close_start = right.saturating_sub(close_w);
     let move_start = close_start.saturating_sub(move_w);
     ((move_start, close_start), (close_start, right))
 }
 
-/// Header text for `width` columns. The last six columns are `[>][x]` or `[<][x]`
-/// when they fit, matching [`PanelGeom::move_button`] and `close_button`.
-pub fn header_label(title: &str, side: Side, width: usize) -> String {
-    let move_txt = match side {
-        Side::Left => MOVE_BUTTON,
-        Side::Right => MOVE_BUTTON_LEFT,
+/// Header text for `width` columns. With `show_move`, the tail is `[>][x]` or
+/// `[<][x]`. Without it, the tail is `[x]` and `side` does not change the text.
+pub fn header_label(title: &str, side: Side, width: usize, show_move: bool) -> String {
+    let buttons = if show_move {
+        let move_txt = match side {
+            Side::Left => MOVE_BUTTON,
+            Side::Right => MOVE_BUTTON_LEFT,
+        };
+        format!("{move_txt}{CLOSE_BUTTON}")
+    } else {
+        CLOSE_BUTTON.to_string()
     };
-    let buttons = format!("{move_txt}{CLOSE_BUTTON}");
     if width <= buttons.len() {
         return buttons.chars().take(width).collect();
     }
@@ -398,6 +420,9 @@ pub fn hit_test(geom: PanelGeom, x: u16, y: u16) -> PanelHit {
     if !point_in(geom.outer, x, y) {
         return PanelHit::Miss;
     }
+    if geom.frame_x.is_some() && (geom.frame_x == Some(x) || x == geom.separator_x) {
+        return PanelHit::Miss;
+    }
     if x == geom.separator_x {
         return PanelHit::Resize;
     }
@@ -417,6 +442,26 @@ pub fn hit_test(geom: PanelGeom, x: u16, y: u16) -> PanelHit {
         return PanelHit::Row((y - geom.list.y) as usize);
     }
     PanelHit::Miss
+}
+
+pub(crate) fn paint_rules(f: &mut Frame, area: Rect, geom: PanelGeom, theme: &Theme, idun: bool) {
+    let sep = if idun { "|" } else { "│" };
+    let sep_lines: Vec<Line> = (0..area.height).map(|_| Line::from(sep)).collect();
+    let sep_style = Style::default()
+        .fg(Color::from(&theme.line_number_fg))
+        .bg(Color::from(&theme.editor_bg));
+    let mut columns = vec![geom.separator_x];
+    if let Some(x) = geom.frame_x {
+        if x != geom.separator_x {
+            columns.push(x);
+        }
+    }
+    for x in columns {
+        f.render_widget(
+            Paragraph::new(sep_lines.clone()).style(sep_style),
+            Rect::new(x, area.y, 1, area.height),
+        );
+    }
 }
 
 pub fn point_in(area: Rect, x: u16, y: u16) -> bool {
@@ -545,12 +590,13 @@ pub fn render(f: &mut Frame, area: Rect, view: PanelView<'_>, theme: &Theme) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let geom = panel_geom(area, side);
+    let idun = theme.name == "idun";
+    let geom = panel_geom(area, side, idun);
     let body = theme.editor_bg_style();
     f.render_widget(Paragraph::new("").style(body), area);
 
     if geom.header.width > 0 && geom.header.height > 0 {
-        let label = header_label(kind.title(), side, geom.header.width as usize);
+        let label = header_label(kind.title(), side, geom.header.width as usize, !idun);
         f.render_widget(
             Paragraph::new(label).style(panel_header_style(theme, focused)),
             geom.header,
@@ -559,7 +605,6 @@ pub fn render(f: &mut Frame, area: Rect, view: PanelView<'_>, theme: &Theme) {
 
     let width = geom.list.width as usize;
     let viewport = geom.list.height as usize;
-    let idun = theme.name == "idun";
     let clip = if idun { '>' } else { '…' };
     let selected_style = if idun {
         Style::default().fg(Color::White)
@@ -614,15 +659,7 @@ pub fn render(f: &mut Frame, area: Rect, view: PanelView<'_>, theme: &Theme) {
         crate::ui::scrollbar::render(f, geom.scrollbar, bar, theme);
     }
 
-    let sep = if idun { "|" } else { "│" };
-    let sep_lines: Vec<Line> = (0..area.height).map(|_| Line::from(sep)).collect();
-    let sep_style = Style::default()
-        .fg(Color::from(&theme.line_number_fg))
-        .bg(Color::from(&theme.editor_bg));
-    f.render_widget(
-        Paragraph::new(sep_lines).style(sep_style),
-        Rect::new(geom.separator_x, area.y, 1, area.height),
-    );
+    paint_rules(f, area, geom, theme, idun);
 }
 
 #[cfg(test)]
@@ -807,15 +844,16 @@ mod tests {
     #[test]
     fn left_geom_puts_the_separator_on_the_inner_edge() {
         let outer = Rect::new(0, 1, PANEL_COLS, 8);
-        let geom = panel_geom(outer, Side::Left);
+        let geom = panel_geom(outer, Side::Left, false);
         assert_eq!(geom.separator_x, 23);
+        assert!(geom.frame_x.is_none());
         assert_eq!(geom.content, Rect::new(0, 1, 22, 8));
         assert_eq!(geom.header, Rect::new(0, 1, 22, 1));
         assert_eq!(geom.list, Rect::new(0, 2, 22, 7));
         assert_eq!(geom.scrollbar, Rect::new(22, 2, 1, 7));
         assert_eq!(geom.move_button, (16, 19));
         assert_eq!(geom.close_button, (19, 22));
-        let label = header_label("Functions", Side::Left, 22);
+        let label = header_label("Functions", Side::Left, 22, true);
         assert_eq!(label.chars().count(), 22);
         assert!(label.ends_with("[>][x]"), "{label}");
         assert!(label.starts_with("Functions"), "{label}");
@@ -825,13 +863,14 @@ mod tests {
     #[test]
     fn right_geom_puts_the_separator_on_the_outer_edge() {
         let outer = Rect::new(56, 1, PANEL_COLS, 8);
-        let geom = panel_geom(outer, Side::Right);
+        let geom = panel_geom(outer, Side::Right, false);
         assert_eq!(geom.separator_x, 56);
+        assert!(geom.frame_x.is_none());
         assert_eq!(geom.content, Rect::new(57, 1, 22, 8));
         assert_eq!(geom.scrollbar, Rect::new(79, 2, 1, 7));
         assert_eq!(geom.move_button, (73, 76));
         assert_eq!(geom.close_button, (76, 79));
-        let label = header_label("Variables", Side::Right, 22);
+        let label = header_label("Variables", Side::Right, 22, true);
         assert!(label.ends_with("[<][x]"), "{label}");
         assert_eq!(hit_test(geom, 56, 2), PanelHit::Resize);
         assert_eq!(hit_test(geom, 74, 1), PanelHit::Move);
@@ -840,6 +879,37 @@ mod tests {
         assert_eq!(hit_test(geom, 57, 3), PanelHit::Row(1));
         assert_eq!(hit_test(geom, 79, 4), PanelHit::Scrollbar);
         assert_eq!(hit_test(geom, 10, 3), PanelHit::Miss);
+    }
+
+    #[test]
+    fn idun_frame_covers_both_edges_and_drops_the_move_button() {
+        let outer = Rect::new(0, 0, 80, 24);
+        let left = panel_geom(outer, Side::Left, true);
+        let right = panel_geom(outer, Side::Right, true);
+        assert_eq!(left, right);
+        assert_eq!(left.frame_x, Some(0));
+        assert_eq!(left.separator_x, 79);
+        assert_eq!(left.content, Rect::new(1, 0, 77, 24));
+        assert_eq!(left.header, Rect::new(1, 0, 77, 1));
+        assert_eq!(left.list, Rect::new(1, 1, 77, 23));
+        assert_eq!(left.scrollbar, Rect::new(78, 1, 1, 23));
+        assert_eq!(left.move_button.0, left.move_button.1);
+        assert_eq!(left.close_button, (75, 78));
+        let label = header_label("Functions", Side::Right, 77, false);
+        assert_eq!(label.chars().count(), 77);
+        assert!(label.ends_with("[x]"), "{label}");
+        assert!(!label.contains("[<]"), "{label}");
+        assert!(!label.contains("[>]"), "{label}");
+        assert_eq!(hit_test(left, 0, 3), PanelHit::Miss);
+        assert_eq!(hit_test(left, 79, 3), PanelHit::Miss);
+        assert_eq!(hit_test(left, 75, 0), PanelHit::Close);
+        assert_eq!(hit_test(left, 74, 0), PanelHit::Header);
+        for x in 0..80 {
+            assert_ne!(hit_test(left, x, 0), PanelHit::Move, "{x}");
+        }
+        let tiny = panel_geom(Rect::new(0, 0, 3, 5), Side::Left, true);
+        assert_eq!(tiny.content.width, 0);
+        assert_eq!(tiny.move_button.0, tiny.move_button.1);
     }
 
     #[test]
