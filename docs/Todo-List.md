@@ -55,8 +55,8 @@
   Design: `docs/superpowers/specs/2026-11-29-idun-colors-design.md`.
   Plan: `docs/superpowers/plans/2026-11-29-idun-colors.md`.
   The Colors screen also covers keyword, type, string, number, spelling, line number, scrollbar, status, menu, selection, and chrome, and it can reset to the builtin palette.
-- [ ] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.
-- [ ] Add the ability to disable / toggle the syntaxt highlighting on and off.
+- [ ] Add the ability to disable / toggle the syntax highlighting on and off.
 - [ ] Tools when editing BASIC files. Only appear in tools menu when a .bas file is open.
-  - Line Renumbering tool, default remumber step of 10, asks the user what step they want before renumbering.
-  - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels. Runnable from within the program or just from the command line without opening the full program.
+  - Line Renumbering tool, default renumber step of 10, asks the user what step they want before renumbering.
+  - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels in the way the VS64 extension for vs code works with labels. Examples for label lines are the diceroll program in `/home/josh/Documents/Programming/C64/dice-roll` and the label conversion program in `/home/josh/Documents/Programming/C64/whisper64-extended` Runnable from within the program or just from the command line without opening the full program.
+- [ ] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.
