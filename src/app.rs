@@ -2368,7 +2368,16 @@ impl App {
                 }
             }
             4 => self.toggle_spellcheck(),
+            crate::ui::popups::configure::ROW_SYNTAX => self.toggle_syntax_highlighting(),
             _ => {}
+        }
+    }
+
+    pub fn toggle_syntax_highlighting(&mut self) {
+        let on = !self.config.syntax_highlighting;
+        self.config.set_syntax_highlighting(on);
+        if !on {
+            self.highlight_cache.invalidate();
         }
     }
 

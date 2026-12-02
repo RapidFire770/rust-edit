@@ -3924,6 +3924,7 @@ fn handle_menu_action(app: &mut App) {
             app.format_current_document();
         }
         "Toggle Word Wrap" => app.toggle_word_wrap(),
+        "Toggle Syntax Highlighting" => app.toggle_syntax_highlighting(),
         "Toggle Comment" => app.toggle_line_comment(),
         "Toggle Spellcheck" => app.toggle_spellcheck(),
         "Spelling" => app.open_spelling(),
@@ -5490,24 +5491,52 @@ mod popup_mouse_focus_tests {
     }
 
     #[test]
-    fn tools_menu_spelling_stays_at_index_6_and_dictionary_is_7() {
+    fn tools_menu_spelling_is_index_7_and_dictionary_is_8() {
         let mut app = App::new(&[], false);
         app.active_buffer_mut().language = crate::buffer::Language::Plain;
         app.active_buffer_mut().insert("zzzxnotaword");
         app.config.set_spellcheck(true);
         app.apply_editor_viewport(24, 80);
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 6;
+        app.menu_selected = 7;
         handle_menu_action(&mut app);
         assert!(app.spelling.is_some(), "{:?}", app.format_status);
         assert!(app.dictionary.is_none());
 
         let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 7;
+        app.menu_selected = 8;
         handle_menu_action(&mut app);
         assert!(app.dictionary.is_some());
         assert_eq!(app.popup_focus(), Some(PopupFocus::Dictionary));
+    }
+
+    #[test]
+    fn configure_and_tools_toggle_syntax_highlighting() {
+        let mut app = App::new(&[], false);
+        app.config.syntax_highlighting = true;
+        app.configure_adjust(crate::ui::popups::configure::ROW_SYNTAX, 0);
+        assert!(!app.config.syntax_highlighting);
+        app.configure_toggle(crate::ui::popups::configure::ROW_SYNTAX);
+        assert!(app.config.syntax_highlighting);
+
+        app.buffers[0].rope = ropey::Rope::from_str("fn main() {}\n");
+        app.buffers[0].language = crate::buffer::Language::Rust;
+        app.apply_editor_viewport(10, 40);
+        assert!(app.highlight_cache.line_spans(0).is_some());
+
+        app.active_menu = Some("Tools".into());
+        app.menu_selected = 4;
+        handle_menu_action(&mut app);
+        assert!(!app.config.syntax_highlighting);
+        assert!(app.highlight_cache.line_spans(0).is_none());
+
+        app.open_configure();
+        let term = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let popup = popups::configure::configure_rect(term, false);
+        let y = popups::configure::row_ys(popup)[popups::configure::ROW_SYNTAX];
+        handle_mouse(left_down(popup.x + 4, y), &mut app);
+        assert!(app.config.syntax_highlighting);
     }
 
     fn sample_symbols() -> Vec<crate::symbols::Symbol> {
@@ -5689,14 +5718,14 @@ mod popup_mouse_focus_tests {
         let mut app = App::new(&[], false);
         app.symbol_override = Some(sample_symbols());
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 8;
+        app.menu_selected = 9;
         handle_menu_action(&mut app);
         assert_eq!(app.left_panel, Some(PanelKind::Functions));
         assert_eq!(app.panel_focus, Some(Side::Left));
         assert!(app.right_panel.is_none());
 
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 9;
+        app.menu_selected = 10;
         handle_menu_action(&mut app);
         assert_eq!(app.right_panel, Some(PanelKind::Variables));
         assert_eq!(app.panel_focus, Some(Side::Right));
@@ -5707,7 +5736,7 @@ mod popup_mouse_focus_tests {
     fn plain_file_does_not_open_a_symbol_list() {
         let mut app = App::new(&[], false);
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 8;
+        app.menu_selected = 9;
         handle_menu_action(&mut app);
         assert!(app.left_panel.is_none());
         assert_eq!(
@@ -5724,7 +5753,7 @@ mod popup_mouse_focus_tests {
             crate::buffer::Buffer::from_str("fn main() {}\nlet count = 1;\n", None);
         app.symbol_override = Some(sample_symbols());
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 8;
+        app.menu_selected = 9;
         handle_menu_action(&mut app);
         let key = crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
         handle_panel_key(&key, &mut app);
@@ -5733,7 +5762,7 @@ mod popup_mouse_focus_tests {
         assert_eq!(app.left_panel, Some(PanelKind::Functions));
 
         app.active_menu = Some("Tools".into());
-        app.menu_selected = 8;
+        app.menu_selected = 9;
         handle_menu_action(&mut app);
         assert_eq!(app.panel_focus, Some(Side::Left));
         let key = crossterm::event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);

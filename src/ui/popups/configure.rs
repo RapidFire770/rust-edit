@@ -19,7 +19,7 @@ use crate::App;
 
 /// Number of editable rows. Kept in sync with the match arms in
 /// `App::configure_adjust` and the render loop below.
-pub const ROW_COUNT: usize = 5;
+pub const ROW_COUNT: usize = 6;
 
 // Row indices — single source of truth so App + render + mouse agree.
 pub const ROW_TAB_SIZE: usize = 0;
@@ -27,15 +27,16 @@ pub const ROW_WORD_WRAP: usize = 1;
 pub const ROW_LINE_NUMBERS: usize = 2;
 pub const ROW_AUTO_RELOAD: usize = 3;
 pub const ROW_SPELLCHECK: usize = 4;
+pub const ROW_SYNTAX: usize = 5;
 
-/// Inner content height of the popup (title + blank + 5 rows + blank + footer).
+/// Inner content height of the popup (title + blank + 6 rows + blank + footer).
 pub const POPUP_W: u16 = 46;
-pub const POPUP_H: u16 = 11;
+pub const POPUP_H: u16 = 12;
 
 // Row content geometry, shared by the render loop and the mouse hit-test so
 // they cannot drift apart. Each row is: prefix + padded label + value.
 const PREFIX_LEN: u16 = 2; // "> " (active) / "  " (inactive)
-const LABEL_LEN: u16 = 16; // fixed padded label width ("Auto-reload all")
+const LABEL_LEN: u16 = 19; // fixed padded label width ("Syntax highlighting")
                            // The tab-size value is "< N >" (N is 1..=8, always one digit). Offsets from
                            // the value's start column.
 const TAB_DEC_OFFSET: u16 = 0; // "<"
@@ -58,16 +59,15 @@ pub fn footer_labels() -> [&'static str; 2] {
 
 /// Screen y of the footer button row, given the popup rect.
 pub fn footer_row_y(popup: Rect) -> u16 {
-    // Layout: border(1) + title(1) + blank(1) + 5 rows + blank(1) + footer(1)
-    //       = popup.y + 1 + 1 + 1 + 5 + 1 = popup.y + 9
-    popup.y + 9
+    // border + "Settings" + blank + 6 rows + blank. Footer is the next row.
+    popup.y + 10
 }
 
 /// Inner-row y positions (absolute screen coords) for each editable row, so the
 /// mouse handler can hit-test without re-deriving the layout.
 pub fn row_ys(popup: Rect) -> [u16; ROW_COUNT] {
-    let start = popup.y + 1 + 1 + 1; // border + title + blank
-    [start, start + 1, start + 2, start + 3, start + 4]
+    let start = popup.y + 1 + 1 + 1;
+    [start, start + 1, start + 2, start + 3, start + 4, start + 5]
 }
 
 /// Screen x of the tab-size row's "<" (decrease) and ">" (increase) arrows.
@@ -122,6 +122,15 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
             "Spellcheck".to_string(),
             if cfg.spellcheck { "[x]" } else { "[ ]" }.to_string(),
         ),
+        (
+            "Syntax highlighting".to_string(),
+            if cfg.syntax_highlighting {
+                "[x]"
+            } else {
+                "[ ]"
+            }
+            .to_string(),
+        ),
     ];
 
     let mut lines: Vec<Line> = Vec::with_capacity(8);
@@ -171,6 +180,19 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn syntax_row_is_last_and_the_popup_is_one_row_taller() {
+        assert_eq!(ROW_COUNT, 6);
+        assert_eq!(ROW_SYNTAX, 5);
+        assert_eq!(LABEL_LEN, 19);
+        assert_eq!(POPUP_H, 12);
+        assert!("Syntax highlighting".chars().count() <= LABEL_LEN as usize);
+        let popup = Rect::new(10, 2, POPUP_W, POPUP_H);
+        let ys = row_ys(popup);
+        assert_eq!(ys[ROW_SYNTAX], ys[ROW_SPELLCHECK] + 1);
+        assert_eq!(footer_row_y(popup), popup.y + 10);
+    }
 
     #[test]
     fn idun_configure_rect_is_the_whole_terminal() {

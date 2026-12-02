@@ -310,6 +310,7 @@ pub fn tools_menu_items(idun: bool) -> Vec<String> {
         word_count,
         "Format Document",
         wrap,
+        "Toggle Syntax Highlighting",
         comment,
         "Toggle Spellcheck",
         spelling,
@@ -777,6 +778,7 @@ mod tests {
             "Word Count",
             "Format Document",
             "Toggle Word Wrap",
+            "Toggle Syntax Highlighting",
             "Toggle Comment (Ctrl+K)",
             "Toggle Spellcheck",
             "Spelling",
@@ -801,6 +803,7 @@ mod tests {
                 "Word Count (Alt+W)",
                 "Format Document",
                 "Toggle Word Wrap (Alt+Z)",
+                "Toggle Syntax Highlighting",
                 "Toggle Comment (Ctrl+/)",
                 "Toggle Spellcheck",
                 "Spelling (F7)",
@@ -825,7 +828,7 @@ mod tests {
             settings_menu_items(false).len()
         );
         assert_eq!(menu_len("Edit", false), 6);
-        assert_eq!(menu_len("Tools", false), 10);
+        assert_eq!(menu_len("Tools", false), 11);
         assert_eq!(MENU_ORDER, ["File", "Edit", "Tools", "Settings"]);
     }
 
@@ -919,8 +922,8 @@ mod tests {
         let rect = dropdown_rect(area, "Tools", false);
         assert_eq!(rect.x, 14);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
-        assert_eq!(rect.width, 28);
-        assert_eq!(rect.height, 12);
+        assert_eq!(rect.width, 30);
+        assert_eq!(rect.height, 13);
     }
 
     #[test]
