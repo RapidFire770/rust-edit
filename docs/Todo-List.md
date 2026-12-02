@@ -58,7 +58,7 @@
 - [x] Add the ability to disable / toggle the syntax highlighting on and off.
   Design: `docs/superpowers/specs/2026-12-01-syntax-highlighting-toggle-design.md`.
   Plan: `docs/superpowers/plans/2026-12-01-syntax-highlighting-toggle.md`.
-- [ ] Add a goto line function in the style of our find and replace bottom bar.
+- [x] Add a goto line function in the style of our find and replace bottom bar.
   Design: `docs/superpowers/specs/2026-12-02-goto-line-design.md`.
   Plan: `docs/superpowers/plans/2026-12-02-goto-line.md`.
 - [ ] Tools when editing BASIC files. Only appear in tools menu when a .bas file is open.

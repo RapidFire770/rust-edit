@@ -107,6 +107,14 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
             ],
         ),
         (
+            "Go to Line",
+            vec![
+                ("Ctrl+G", "Open the bar. Tools does too"),
+                ("Enter / [ Go ]", "Jump. A missing line stays"),
+                ("Esc", "Close the bar"),
+            ],
+        ),
+        (
             "Navigation",
             vec![
                 ("Arrows / Home / End", "Move cursor"),
@@ -863,6 +871,10 @@ mod tests {
         assert!(text.contains("Ctrl+H"), "{text}");
         assert!(text.contains("[x] / Del / Backspace"), "{text}");
         assert!(text.contains("[ Clear ]"), "{text}");
+        assert!(text.contains("Go to Line"), "{text}");
+        assert!(text.contains("Open the bar. Tools does too"), "{text}");
+        assert!(text.contains("Jump. A missing line stays"), "{text}");
+        assert!(text.contains("Close the bar"), "{text}");
     }
 
     #[test]

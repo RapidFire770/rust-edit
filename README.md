@@ -123,6 +123,7 @@ The menu bar is **File**, **Edit**, **Tools**, and **Settings**. Alt+F, Alt+E, A
 - **Open** and **Save As** start as a path dialog. **Browse…** opens the folder listing. On Open, that listing can switch to recent files; each recent row shows `name @ directory`, and a long directory is truncated from the left. Click `[x]`, or press Delete or Backspace, to drop one recent; **Clear** empties the list. Paths that no longer exist are removed when you open the list. On Save As, type a file name and choose **Use folder** to save into the folder you are viewing.
 - **File → Open Project Folder** lists recent project folders the same way, and **Browse** picks another directory. **File → Project Browser** shows or hides that folder's tree. The tree opens on the left. Left and Right move it, the same as a symbol list. Enter or a click opens a file, or expands a folder. `x` or `[x]` hides the tree and keeps the folder for the rest of the session. `r` reloads the folders that are open. The same `[` / `]` keys and the inner-edge drag resize it while it has the keyboard or while you drag. Opening at the saved widths can still refuse the other side. A pair that is already open draws narrower until 12 columns will not fit. Quitting does not reopen the tree. The recent folder list is kept.
 - **Tools → Find & Replace** opens the find bar. Tab moves from the query, to the replacement, to the command keys. On the command keys, `n` and `N` move between matches, and `c`, `x`, and `w` toggle case, regular expression, and whole word. Whole word applies to a plain search. A regular expression is the pattern you type.
+- **Tools → Go to Line** opens a one-row bar. Type a line number, counting from 1, and press Enter or click `[ Go ]`. The caret moves to the start of that line and the bar closes. A missing line leaves the bar open and shows `No such line`. Esc closes it. The desktop shortcut is Ctrl+G. On the Idun terminal the Tools item opens it, and Ctrl+G stays help.
 - Enter and `r` replace the current match and insert the replacement as written. While the bar is open, Ctrl+A replaces every match. An empty replacement leaves the text alone. Replace All on a regular expression expands `$` groups such as `$1`, and it matches case exactly even when the case toggle is off.
 - **Tools → Format Document** formats the current file. The status bar names the formatter that ran (`rustfmt`, `black`, `prettier`, `clang-format`, `gofmt`, `zig`, `perltidy`, `stylua`, `xmllint`, or editor preferences). PHP, Ruby, SQL, INI, TOML, shell, and the other languages without one of those tools use the editor-preferences cleanup. When an external formatter runs and fails, the file is left as it was and a message explains why.
 - **Tools → Word Count** (Alt+W) reports words, characters, and lines for the file. A selection adds the same word and character counts for that span.
@@ -152,9 +153,10 @@ F1 lists every shortcut. These are the ones you need on the first day.
 | Quit                                | Ctrl+Q                                  |
 | Undo / redo                         | Ctrl+Z / Ctrl+Y                         |
 | Cut / copy / paste                  | Ctrl+X / Ctrl+C / Ctrl+V                |
-| Select all                          | Ctrl+A (while Find is closed)           |
+| Select all                          | Ctrl+A (while Find and Go to Line are closed) |
 | Clear the selection                 | Esc                                     |
 | Find                                | Ctrl+F, then Tab to move between fields |
+| Go to line                          | Ctrl+G                                  |
 | Help                                | F1                                      |
 | Word count                          | Alt+W                                   |
 | Word wrap                           | Alt+Z                                   |
