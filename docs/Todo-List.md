@@ -42,7 +42,7 @@
   - The shell has `ixon` and `isig` on, so Ctrl+S and Ctrl+C are eaten at the prompt. Crossterm raw mode clears both, so they reach the editor once it is running.
   - `ls` color works: green text, blue directory names, black background. The built-in themes are RGB and this terminal ignores truecolor, so the mode needs ANSI foreground colors. `~` draws as a block on `CHRSET-STANDARD`. `^` is the unshifted `↑` key (the one next to RESTORE) and draws correctly. `{ } [ ] | \ _` and backtick survived a typed echo.
 
-  Confirmed from `cbm/cmd/tty.asm` and `cbm/sys/acecon.asm` in `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`:
+  Confirmed from `cbm/cmd/tty.asm` and `cbm/sys/acecon.asm` in `$HOME/C64 and Amiga/C64U/Idun Project/idun-cartridge`:
   - Cursor keys arrive as lowercase `ESC [ a/b/c/d`. Crossterm 0.29 only accepts uppercase and drops the lowercase sequence. The mode needs its own key reader.
   - Shift+cursor is the other arrow direction. There is no Alt, no Ctrl+Shift, and no Ctrl+/. F1–F8 never reach Linux. Commodore+key is consumed by the terminal (`C=+Q` quits it, `C=+Z` pauses output). `←` is Esc. DEL is byte `0x08`. HOME is byte `0x7F`. STOP is Ctrl+C. Ctrl+I is Tab. Shift+CLR blanks the screen and sends nothing.
   - Mouse, bracketed paste, and the alternate screen are ignored. Bytes above 127 are drawn as PETSCII graphics. The VT100 line-drawing charset is a no-op. Borders have to be `+ - |`.
@@ -50,7 +50,7 @@
   Hardware:
   - C64 Ultimate: 192.168.100.193
   - Idun cartridge: 192.168.100.39
-  - Cartridge source: `/home/josh/C64 and Amiga/C64U/Idun Project/idun-cartridge`
+  - Cartridge source: `$HOME/C64 and Amiga/C64U/Idun Project/idun-cartridge`
 - [x] Implement a stripped down version of the theming system for the Idun compatible mode. Choose colors for text, comments, variables and functions from the available C64 color pallet.
   Design: `docs/superpowers/specs/2026-11-29-idun-colors-design.md`.
   Plan: `docs/superpowers/plans/2026-11-29-idun-colors.md`.
@@ -58,7 +58,8 @@
 - [x] Add the ability to disable / toggle the syntax highlighting on and off.
   Design: `docs/superpowers/specs/2026-12-01-syntax-highlighting-toggle-design.md`.
   Plan: `docs/superpowers/plans/2026-12-01-syntax-highlighting-toggle.md`.
+- [ ] Add a goto line function in the style of our find and replace bottom bar.
 - [ ] Tools when editing BASIC files. Only appear in tools menu when a .bas file is open.
   - Line Renumbering tool, default renumber step of 10, asks the user what step they want before renumbering.
-  - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels in the way the VS64 extension for vs code works with labels. Examples for label lines are the diceroll program in `/home/josh/Documents/Programming/C64/dice-roll` and the label conversion program in `/home/josh/Documents/Programming/C64/whisper64-extended` Runnable from within the program or just from the command line without opening the full program.
+  - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels in the way the VS64 extension for vs code works with labels. Examples for label lines are the diceroll program in `$HOME/Documents/Programming/C64/dice-roll` and the label conversion program in `$HOME/Documents/Programming/C64/whisper64-extended` Runnable from within the program or just from the command line without opening the full program.
 - [ ] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.

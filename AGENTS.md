@@ -19,7 +19,7 @@ This file defines how coding agents (Grok Build, Cursor, Claude, human contribut
 - Verify that any changes do not break existing functionality.
 - Keep this AGENTS.md file updated with information about the project that other AI agents would need to know to keep the project consistent from session to session. (Project layout/structure, technology stack, tool chain, coding standards & style, testing, pitfalls and conflicts to avoid, features, etc.)
 - When a bug is fixed or feature is implemented check it off the users `docs/Todo-List.md` and include it in the commit for for the final work.
-- AGENTS.md takes priorty over the original design spec (`docs/Rust-Edit-Design-Specification-2026-06-24.md`) as it has become outdated.
+- AGENTS.md takes priority over the original design spec (`docs/Rust-Edit-Design-Specification-2026-06-24.md`) as it has become outdated.
 
 ---
 
