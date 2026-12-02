@@ -4,6 +4,7 @@ pub mod button;
 pub mod color_picker;
 pub mod editor;
 pub mod find;
+pub mod goto;
 pub mod header;
 pub mod layout;
 pub mod popups;
