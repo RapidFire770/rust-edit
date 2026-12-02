@@ -59,6 +59,8 @@
   Design: `docs/superpowers/specs/2026-12-01-syntax-highlighting-toggle-design.md`.
   Plan: `docs/superpowers/plans/2026-12-01-syntax-highlighting-toggle.md`.
 - [ ] Add a goto line function in the style of our find and replace bottom bar.
+  Design: `docs/superpowers/specs/2026-12-02-goto-line-design.md`.
+  Plan: `docs/superpowers/plans/2026-12-02-goto-line.md`.
 - [ ] Tools when editing BASIC files. Only appear in tools menu when a .bas file is open.
   - Line Renumbering tool, default renumber step of 10, asks the user what step they want before renumbering.
   - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels in the way the VS64 extension for vs code works with labels. Examples for label lines are the diceroll program in `$HOME/Documents/Programming/C64/dice-roll` and the label conversion program in `$HOME/Documents/Programming/C64/whisper64-extended` Runnable from within the program or just from the command line without opening the full program.
