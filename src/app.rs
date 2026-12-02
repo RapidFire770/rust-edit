@@ -1892,9 +1892,6 @@ impl App {
         let Some(n) = parsed.filter(|n| *n <= count) else {
             if let Some(state) = self.goto_state.as_mut() {
                 state.rejected = true;
-                if parsed.is_none() {
-                    state.input.clear();
-                }
             }
             return;
         };
@@ -7420,9 +7417,10 @@ mod tests {
         assert!(app.goto_state.as_ref().unwrap().rejected);
 
         app.goto_insert_digit('4');
-        assert_eq!(app.goto_state.as_ref().unwrap().input, "4");
+        assert_eq!(app.goto_state.as_ref().unwrap().input, "04");
         assert!(!app.goto_state.as_ref().unwrap().rejected);
 
+        app.goto_state.as_mut().unwrap().input = "4".into();
         app.goto_state.as_mut().unwrap().rejected = true;
         app.goto_backspace();
         assert!(app.goto_state.as_ref().unwrap().input.is_empty());
