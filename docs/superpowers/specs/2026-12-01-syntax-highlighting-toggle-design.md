@@ -1,8 +1,7 @@
 # Syntax highlighting toggle
 
 **Date:** 1 December 2026
-**Status:** Design
-**Todo:** `docs/Todo-List.md` (unchecked until this is implemented)
+**Status:** Implemented
 
 Syntax highlighting is always on. Turning it off paints the buffer in the plain text color and skips the color parse, so a large file does not pay for syntect when the colors are not drawn. The choice is one saved setting, default on. Spellcheck parses on its own only when highlighting is off and spellcheck is on. No new crate. No new chord. No per-file switch.
 

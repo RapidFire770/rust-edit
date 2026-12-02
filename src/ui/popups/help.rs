@@ -131,6 +131,10 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                 ("F1", "Toggle this help"),
                 ("Alt+W", "Word count"),
                 ("Alt+Z", "Toggle word wrap"),
+                (
+                    "Toggle Syntax Highlighting",
+                    "Tools: plain text, no color parse",
+                ),
                 ("F7", "Spelling suggestions at the cursor"),
                 ("Enter", "Spelling: replace with the selected word"),
                 ("a / i", "Spelling: add the word / ignore until quit"),
@@ -165,6 +169,10 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                     "Configure: reload every clean file without asking",
                 ),
                 ("Spellcheck", "Configure or Tools: underline misspellings"),
+                (
+                    "Syntax highlighting",
+                    "Configure or Tools: color code, or plain text",
+                ),
                 (
                     "j / k, Up / Down",
                     "Move selection in Configure / Themes list",
@@ -767,6 +775,19 @@ mod tests {
             .iter()
             .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
             .collect()
+    }
+
+    #[test]
+    fn desktop_help_lists_syntax_highlighting_without_a_chord() {
+        let text = shortcuts_text();
+        assert!(text.contains("Toggle Syntax Highlighting"), "{text}");
+        assert!(text.contains("Tools: plain text, no color parse"), "{text}");
+        assert!(
+            text.contains("Syntax highlighting")
+                && text.contains("Configure or Tools: color code, or plain text"),
+            "{text}"
+        );
+        assert!(!text.contains("Syntax highlighting ("), "{text}");
     }
 
     #[test]
