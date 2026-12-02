@@ -1542,10 +1542,20 @@ impl App {
 
     /// Ensure the highlight cache covers the active buffer's visible window.
     ///
+    fn clear_highlight_edit_flags(&mut self) {
+        let buf = self.active_buffer_mut();
+        buf.local_edit_from = None;
+        buf.force_rehighlight = false;
+    }
+
     /// Delegates to `HighlightCache::ensure_window_edited` with the buffer's
     /// local-edit flags, then clears those flags. A hit is a cheap no-op;
     /// otherwise fill resumes from the nearest kept parse checkpoint.
     pub fn refresh_highlight_cache(&mut self, start_line: usize, count: usize) {
+        if !self.config.syntax_highlighting {
+            self.highlight_cache.invalidate();
+            return;
+        }
         self.highlighter.palette = self.idun_palette;
         let App {
             highlighter,
@@ -1573,9 +1583,7 @@ impl App {
             edit_from,
             full,
         );
-        let buf = &mut buffers[*active];
-        buf.local_edit_from = None;
-        buf.force_rehighlight = false;
+        self.clear_highlight_edit_flags();
     }
 
     /// Read-only access to the highlight cache for the active buffer.
@@ -2393,6 +2401,9 @@ impl App {
     fn refresh_spell_cache(&mut self) {
         if !self.config.spellcheck {
             self.spell_cache.clear();
+            if !self.config.syntax_highlighting {
+                self.clear_highlight_edit_flags();
+            }
             return;
         }
         if self.spell_engine.is_none() {
@@ -2401,6 +2412,9 @@ impl App {
                 Err(message) => {
                     self.format_status = Some(message);
                     self.spell_cache.clear();
+                    if !self.config.syntax_highlighting {
+                        self.clear_highlight_edit_flags();
+                    }
                     return;
                 }
             }
@@ -5414,6 +5428,31 @@ mod tests {
         assert!(app.buffers[1].path.is_none());
         assert!(!app.buffers[1].is_initial);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn syntax_off_does_not_parse_and_clears_edit_flags_when_spell_is_off() {
+        let mut app = App::new(&[], false);
+        app.buffers[0].rope = ropey::Rope::from_str("fn main() {}\n");
+        app.buffers[0].language = crate::buffer::Language::Rust;
+        app.config.syntax_highlighting = true;
+        app.config.spellcheck = false;
+        app.apply_editor_viewport(10, 40);
+        assert!(app.highlight_cache.line_spans(0).is_some());
+
+        app.config.set_syntax_highlighting(false);
+        app.active_buffer_mut().local_edit_from = Some(0);
+        app.active_buffer_mut().force_rehighlight = true;
+        app.highlight_cache.reset_parse_counter();
+        app.apply_editor_viewport(10, 40);
+        assert!(app.highlight_cache.line_spans(0).is_none());
+        assert_eq!(app.highlight_cache.lines_parsed(), 0);
+        assert!(app.active_buffer().local_edit_from.is_none());
+        assert!(!app.active_buffer().force_rehighlight);
+
+        app.toggle_syntax_highlighting();
+        app.apply_editor_viewport(10, 40);
+        assert!(app.highlight_cache.line_spans(0).is_some());
     }
 
     #[test]

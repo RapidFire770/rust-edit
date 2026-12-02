@@ -110,6 +110,40 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
 /// or 6 spaces on wrap continuation rows so text columns line up.
 /// Hidden: empty string so content starts at column 0. Never use U+2502
 /// (`│`) — East-Asian-Width Ambiguous, desyncs the hardware cursor (AGENTS §1).
+pub(crate) fn plain_text_style(
+    idun: bool,
+    palette: &crate::idun::IdunPalette,
+    theme: &Theme,
+) -> Style {
+    if idun {
+        palette.style(crate::idun::IdunRole::Text)
+    } else {
+        Style::default().fg(Color::from(&theme.editor_fg))
+    }
+}
+
+pub(crate) fn plain_line_spans(raw: &str, style: Style) -> Vec<Span<'static>> {
+    let text = raw.trim_end_matches(['\n', '\r']);
+    vec![Span::styled(text.to_string(), style)]
+}
+
+fn content_spans<'a>(
+    app: &App,
+    buf: &Buffer,
+    line_idx: usize,
+    cache: &'a crate::highlight_cache::HighlightCache,
+    theme: &Theme,
+) -> Option<std::borrow::Cow<'a, [Span<'static>]>> {
+    if !app.config.syntax_highlighting {
+        let style = plain_text_style(app.idun, &app.idun_palette, theme);
+        return Some(std::borrow::Cow::Owned(plain_line_spans(
+            &buf.line(line_idx),
+            style,
+        )));
+    }
+    cache.line_spans(line_idx).map(std::borrow::Cow::Borrowed)
+}
+
 fn gutter_prefix(show: bool, line_1based: usize, continuation: bool) -> String {
     if !show {
         String::new()
@@ -144,7 +178,7 @@ fn render_unwrapped(
         // and renders as 2 cells in some terminals/fonts, which shifts content
         // right by 1 vs GUTTER_WIDTH and desyncs the hardware cursor. AGENTS §1.
         let gutter = gutter_prefix(app.config.show_line_numbers, line_idx + 1, false);
-        let Some(hline) = cache.line_spans(line_idx) else {
+        let Some(hline) = content_spans(app, buf, line_idx, cache, theme) else {
             debug_assert!(false, "highlight cache must cover visible line {line_idx}");
             // still emit gutter so the row exists; do NOT Span::raw the whole line
             lines.push(Line::from(vec![Span::styled(
@@ -157,7 +191,7 @@ fn render_unwrapped(
         let spell = app.spell_ranges_for_line(line_idx);
         let mut spans = vec![Span::styled(gutter, theme.line_number_style())];
         spans.extend(paint_line_spans(
-            hline,
+            hline.as_ref(),
             line_start_byte,
             hscroll,
             buf.selection.as_ref(),
@@ -244,7 +278,7 @@ fn render_wrapped(
                     Style::default()
                 },
             );
-            let Some(hline) = cache.line_spans(lidx) else {
+            let Some(hline) = content_spans(app, buf, lidx, cache, theme) else {
                 debug_assert!(false, "highlight cache must cover visible line {lidx}");
                 lines.push(Line::from(vec![gutter]));
                 continue;
@@ -252,7 +286,7 @@ fn render_wrapped(
             let spell = app.spell_ranges_for_line(lidx);
             let mut spans = vec![gutter];
             spans.extend(paint_line_spans(
-                hline,
+                hline.as_ref(),
                 line_start_byte,
                 0,
                 buf.selection.as_ref(),
@@ -339,6 +373,71 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::idun::{parse_idun_color, IdunRole};
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn plain_line_is_one_text_colored_span() {
+        let theme = Theme::default();
+        let palette = crate::idun::IdunPalette::builtin();
+        let style = plain_text_style(false, &palette, &theme);
+        let line = "fn main() {}";
+        let plain = plain_line_spans(line, style);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].content.as_ref(), line);
+        assert_eq!(plain[0].style.fg, Some(Color::from(&theme.editor_fg)));
+
+        let idun = plain_text_style(true, &palette, &theme);
+        assert_eq!(idun.fg, palette.style(crate::idun::IdunRole::Text).fg);
+        let idun_line = plain_line_spans("fn main() {}\n", idun);
+        assert_eq!(idun_line[0].content.as_ref(), "fn main() {}");
+        assert_eq!(idun_line[0].style.fg, idun.fg);
+
+        let split = paint_line_spans(
+            &plain,
+            0,
+            0,
+            Some(&(0..2)),
+            theme.selection_style(),
+            None,
+            &[],
+            Color::Red,
+            false,
+        );
+        assert!(split.len() >= 2, "{split:?}");
+
+        let marked = paint_line_spans(
+            &plain,
+            0,
+            0,
+            None,
+            Style::default(),
+            None,
+            &[3..7],
+            Color::Red,
+            false,
+        );
+        assert!(
+            marked
+                .iter()
+                .any(|span| span.style.underline_color == Some(Color::Red)),
+            "{marked:?}"
+        );
+
+        let blank = plain_line_spans("\n", style);
+        let selected = paint_line_spans(
+            &blank,
+            0,
+            0,
+            Some(&(0..1)),
+            theme.selection_style(),
+            None,
+            &[],
+            Color::Red,
+            false,
+        );
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].content.as_ref(), " ");
+    }
 
     #[test]
     fn idun_editor_base_uses_the_text_color() {
