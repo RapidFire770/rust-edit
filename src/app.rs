@@ -1910,6 +1910,7 @@ impl App {
             } else {
                 let vis = buf.visible_lines.max(1);
                 buf.ensure_cursor_visible(vis);
+                buf.ensure_cursor_horizontally_visible();
             }
         }
         self.close_goto();
@@ -7471,6 +7472,29 @@ mod tests {
         assert!(idun.left_panel.is_none());
         assert!(idun.right_panel.is_none());
         assert!(idun.goto_state.is_some());
+    }
+
+    #[test]
+    fn goto_submit_resets_hscroll_when_jumping_to_line_one() {
+        let mut app = App::new(&[], false);
+        app.config.word_wrap = false;
+        let long = "x".repeat(120);
+        *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&format!("{long}\nsecond"), None);
+        {
+            let buf = app.active_buffer_mut();
+            buf.visible_width = 40;
+            buf.visible_lines = 10;
+            buf.scroll_offset.1 = 50;
+            buf.cursor = buf.rope.line_to_byte(0) + 60;
+        }
+        app.goto_state = Some(crate::ui::goto::GotoState {
+            input: "1".into(),
+            rejected: false,
+        });
+        app.goto_submit();
+        let buf = app.active_buffer();
+        assert_eq!(buf.cursor, 0);
+        assert_eq!(buf.scroll_offset.1, 0);
     }
 
     #[test]

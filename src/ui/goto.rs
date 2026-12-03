@@ -1,7 +1,5 @@
 //! Go to Line bar. One row, one number, sharing the find bar's slot.
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
