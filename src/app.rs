@@ -7479,7 +7479,8 @@ mod tests {
         let mut app = App::new(&[], false);
         app.config.word_wrap = false;
         let long = "x".repeat(120);
-        *app.active_buffer_mut() = crate::buffer::Buffer::from_str(&format!("{long}\nsecond"), None);
+        *app.active_buffer_mut() =
+            crate::buffer::Buffer::from_str(&format!("{long}\nsecond"), None);
         {
             let buf = app.active_buffer_mut();
             buf.visible_width = 40;
