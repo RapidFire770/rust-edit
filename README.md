@@ -53,6 +53,8 @@ cd rust-edit-x.x.x-x86_64-unknown-linux-gnu
 rust-edit
 ```
 
+On a 64-bit Raspberry Pi (Pi 3, 4, 5, 400, 500, or Zero 2 W), download `rust-edit-x.x.x-aarch64-unknown-linux-gnu.tar.gz` and run the same `./install.sh`. The Idun cartridge uses `rust-edit-x.x.x-aarch64-unknown-linux-musl.tar.gz`.
+
 ## Install
 
 `./install.sh` installs rust-edit for your user. The release archive already contains the program. Run it from that unpacked folder. A copy that has been moved to the trash refuses to install.
@@ -279,6 +281,8 @@ Markdown is highlighted as Markdown source. `.h` is C. `.conf`, `.t`, and `.pyx`
 
 ## Prerequisites
 
+The `x86_64-unknown-linux-gnu` archive:
+
 | Requirement | What you need                                    |
 |-------------|--------------------------------------------------|
 | System      | 64-bit Linux (`x86_64`)                          |
@@ -287,13 +291,17 @@ Markdown is highlighted as Markdown source. `.h` is C. `.conf`, `.t`, and `.pyx`
 | Terminal    | UTF-8, plus mouse support if you want to click   |
 | Color       | True color, so theme colors match their palettes |
 
-Ubuntu 24.04, Debian 13, Fedora 40 and newer, and Arch meet the library and kernel requirement. Debian 12 and Fedora 38 are older than this build.
+Ubuntu 24.04, Debian 13, Fedora 40 and newer, and Arch meet the library and kernel requirement. Debian 12 and Fedora 38 are older than the x86_64 archive.
+
+The `aarch64-unknown-linux-gnu` archive runs on 64-bit Raspberry Pi OS. It needs glibc 2.36, so Bookworm and Trixie both work. The terminal and color rows above apply to that build too.
 
 rust-edit is aimed at common Linux terminals, including kitty, WezTerm, Alacritty, foot, and GNOME Terminal.
 
 ### Commodore 64 through an Idun cartridge
 
-On the cartridge's terminal (`TERM=vt100`), rust-edit switches to a 24-row layout by itself. The binary has to be built for the Pi. Syntax highlighting pulls in a C library, and that build uses Zig instead of `aarch64-linux-musl-gcc`. Zig has to be on `PATH`.
+On the cartridge's terminal (`TERM=vt100`), rust-edit switches to a 24-row layout by itself. Download `rust-edit-x.x.x-aarch64-unknown-linux-musl.tar.gz` and run `./install.sh` from the unpacked folder.
+
+To build that binary on a workstation, Zig has to be on `PATH`. Syntax highlighting pulls in a C library, and that build uses Zig instead of `aarch64-linux-musl-gcc`.
 
 ```bash
 cargo build --release --target aarch64-unknown-linux-musl

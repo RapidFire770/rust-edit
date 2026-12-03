@@ -178,7 +178,7 @@ scp target/aarch64-unknown-linux-musl/release/rust-edit idun@192.168.100.39:~/.l
 
 `~/.newshell` already puts `~/.local/bin` on `PATH`. On the Commodore session the command is `rust-edit`, with no flag, because `TERM` is `vt100`. From this PC, `rust-edit --idun` is the way to exercise the mode.
 
-No new crate. The package script's glibc tarball is unchanged. This binary is a separate artifact for the cartridge.
+No new crate. `scripts/package.sh` packs this binary as `rust-edit-<version>-aarch64-unknown-linux-musl.tar.gz`.
 
 ## Tests
 

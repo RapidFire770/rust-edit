@@ -1,0 +1,35 @@
+#!/bin/bash
+# cc-rs looks for a gcc and also passes --target=<rust-triple>.
+# Zig's target name is aarch64-linux-gnu.2.36, so that rust triple is dropped.
+# 2.36 is Raspberry Pi OS Bookworm. Trixie is newer, so both load this binary.
+args=()
+skip=0
+for arg in "$@"; do
+    if [[ $skip -eq 1 ]]; then
+        skip=0
+        continue
+    fi
+    case "$arg" in
+        --target=* | -target)
+            if [[ $arg == -target ]]; then
+                skip=1
+            fi
+            continue
+            ;;
+        # rustc adds this binutils flag for aarch64. Zig's cc driver rejects it.
+        -Wl,--fix-cortex-a53-843419 | --fix-cortex-a53-843419)
+            continue
+            ;;
+        # rustc passes -Wl,-O1. Zig warns that this linker optimization is deprecated.
+        -Wl,-O1)
+            continue
+            ;;
+        # rustc passes -Wl,--strip-debug. Zig also drops the static symbol table,
+        # so a backtrace on the Pi cannot name a function. The host build keeps it.
+        -Wl,--strip-debug)
+            continue
+            ;;
+        *) args+=("$arg") ;;
+    esac
+done
+exec zig cc -target aarch64-linux-gnu.2.36 "${args[@]}"

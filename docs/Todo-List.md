@@ -64,4 +64,4 @@
 - [ ] Tools when editing BASIC files. Only appear in tools menu when a .bas file is open.
   - Line Renumbering tool, default renumber step of 10, asks the user what step they want before renumbering.
   - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels in the way the VS64 extension for vs code works with labels. Examples for label lines are the diceroll program in `$HOME/Documents/Programming/C64/dice-roll` and the label conversion program in `$HOME/Documents/Programming/C64/whisper64-extended` Runnable from within the program or just from the command line without opening the full program.
-- [ ] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.
+- [x] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.
