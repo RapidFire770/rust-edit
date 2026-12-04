@@ -1,4 +1,5 @@
 // Popups root. One popup = one file (AGENTS.md).
+pub mod basic_tool;
 pub mod configure;
 pub mod confirm;
 pub mod dictionary;

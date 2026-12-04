@@ -262,6 +262,7 @@ struct HoverVisual {
     dictionary_row_hover: Option<usize>,
     dictionary_button_hover: Option<usize>,
     dictionary_editor_hover: Option<usize>,
+    basic_tool_button_hover: Option<usize>,
     project_picker_selected: usize,
     project_picker_button: usize,
     project_picker_hover: Option<usize>,
@@ -290,6 +291,7 @@ fn hover_visual(app: &App) -> HoverVisual {
             .dictionary
             .as_ref()
             .and_then(|state| state.editor.as_ref().and_then(|editor| editor.button_hover)),
+        basic_tool_button_hover: app.basic_tool_button_hover,
         project_picker_selected: app
             .project_picker
             .as_ref()
@@ -675,12 +677,13 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
             PopupFocus::Help | PopupFocus::WordCount | PopupFocus::Themes => {
                 idun_corner_cursor(area)
             }
+            PopupFocus::BasicTool => idun_basic_tool_cursor(app, area),
         });
     }
 
     if app.active_menu.is_some() {
         let menu = app.active_menu.as_deref().unwrap();
-        let dropdown = crate::ui::header::dropdown_rect(area, menu, true);
+        let dropdown = crate::ui::header::dropdown_rect(area, menu, true, active_is_basic(app));
         let x = dropdown.x + 1;
         let y = dropdown.y + 1 + app.menu_selected as u16;
         let x = x.min(dropdown.x.saturating_add(dropdown.width.saturating_sub(1)));
@@ -719,6 +722,7 @@ fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
         || app.show_reload
         || app.spelling.is_some()
         || app.dictionary.is_some()
+        || app.basic_tool.is_some()
         || app.active_menu.is_some()
     {
         return None;
@@ -1260,27 +1264,62 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                         }
 
                         if let Some(focus) = app.popup_focus() {
-                            match focus {
+                            let handled = match focus {
+                                PopupFocus::BasicTool => handle_basic_tool_key(key.code, app),
                                 PopupFocus::Confirm => {
                                     if handle_confirm_key(key.code, app) {
                                         return Ok(());
                                     }
+                                    true
                                 }
-                                PopupFocus::Reload => handle_reload_key(key.code, app),
+                                PopupFocus::Reload => {
+                                    handle_reload_key(key.code, app);
+                                    true
+                                }
                                 PopupFocus::ProjectFolder => {
                                     app.project_picker_key(key.code);
+                                    true
                                 }
-                                PopupFocus::FileBrowser => handle_file_browser_key(key.code, app),
-                                PopupFocus::FileDialog => handle_file_dialog_key(key.code, app),
-                                PopupFocus::Help => handle_help_key(key.code, app),
-                                PopupFocus::Configure => handle_configure_key(key.code, app),
-                                PopupFocus::IdunColors => app.idun_colors_key(key.code),
-                                PopupFocus::Themes => handle_themes_key(key.code, app),
-                                PopupFocus::WordCount => handle_word_count_key(key.code, app),
-                                PopupFocus::Spelling => handle_spelling_key(key.code, app),
-                                PopupFocus::Dictionary => handle_dictionary_key(key.code, app),
+                                PopupFocus::FileBrowser => {
+                                    handle_file_browser_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::FileDialog => {
+                                    handle_file_dialog_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::Help => {
+                                    handle_help_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::Configure => {
+                                    handle_configure_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::IdunColors => {
+                                    app.idun_colors_key(key.code);
+                                    true
+                                }
+                                PopupFocus::Themes => {
+                                    handle_themes_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::WordCount => {
+                                    handle_word_count_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::Spelling => {
+                                    handle_spelling_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::Dictionary => {
+                                    handle_dictionary_key(key.code, app);
+                                    true
+                                }
+                            };
+                            if handled {
+                                continue;
                             }
-                            continue;
                         }
 
                         // Popups already returned. Alt+Left / Alt+Right focus an open
@@ -1447,6 +1486,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 let len = crate::ui::header::menu_len(
                                     app.active_menu.as_deref().unwrap_or(""),
                                     app.idun,
+                                    active_is_basic(app),
                                 );
                                 app.menu_selected = (app.menu_selected + 1) % len;
                             }
@@ -1454,6 +1494,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 let len = crate::ui::header::menu_len(
                                     app.active_menu.as_deref().unwrap_or(""),
                                     app.idun,
+                                    active_is_basic(app),
                                 );
                                 app.menu_selected = if app.menu_selected == 0 {
                                     len - 1
@@ -1694,6 +1735,11 @@ fn paste_into_popup(app: &mut App, focus: PopupFocus, text: &str) {
                 edit.type_char(ch);
             }
         }
+        PopupFocus::BasicTool => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.paste(text);
+            }
+        }
         PopupFocus::Confirm
         | PopupFocus::Reload
         | PopupFocus::ProjectFolder
@@ -1749,6 +1795,7 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
     app.themes_list_hover = None;
     app.themes_button_hover = None;
     app.goto_go_hover = false;
+    app.basic_tool_button_hover = None;
     if let Some(spelling) = app.spelling.as_mut() {
         spelling.row_hover = None;
         spelling.button_hover = None;
@@ -1932,6 +1979,19 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
             themes_popup_handle_hover(app, (x as usize, y as usize), (tw, th));
         }
         Some(PopupFocus::Help | PopupFocus::WordCount | PopupFocus::IdunColors) => {}
+        Some(PopupFocus::BasicTool) => {
+            if let Some(kind) = app.basic_tool.as_ref().map(|state| state.kind) {
+                let popup = popups::basic_tool::basic_tool_rect(term_area, kind, app.idun);
+                let button_y = popups::basic_tool::button_row_y(popup, kind);
+                if y == button_y {
+                    let local = x.saturating_sub(popup.x) as usize;
+                    let ranges = popups::basic_tool::basic_tool_button_ranges(popup.width);
+                    app.basic_tool_button_hover = ranges
+                        .iter()
+                        .position(|(start, end)| local >= *start && local < *end);
+                }
+            }
+        }
         Some(PopupFocus::Spelling) => {
             let suggestions = app
                 .spelling
@@ -1960,7 +2020,12 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
         None => {
             // Menus are not a PopupFocus; skip them entirely while a popup owns input.
             if let Some(menu_name) = app.active_menu.as_deref() {
-                let dropdown = crate::ui::header::dropdown_rect(term_area, menu_name, app.idun);
+                let dropdown = crate::ui::header::dropdown_rect(
+                    term_area,
+                    menu_name,
+                    app.idun,
+                    active_is_basic(app),
+                );
 
                 if x >= dropdown.x
                     && x < dropdown.x + dropdown.width
@@ -1970,7 +2035,8 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
                     let inner_y = y - dropdown.y;
                     let item_idx = (inner_y as usize).saturating_sub(1);
 
-                    let item_count = crate::ui::header::menu_len(menu_name, app.idun);
+                    let item_count =
+                        crate::ui::header::menu_len(menu_name, app.idun, active_is_basic(app));
 
                     if item_idx < item_count {
                         app.menu_selected = item_idx;
@@ -2308,9 +2374,14 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
             // popup_is_open is false until after handle_menu_action.
             if !app.popup_is_open() {
                 if let Some(ref menu_name) = app.active_menu {
-                    let dropdown =
-                        crate::ui::header::dropdown_rect(term_area(), menu_name, app.idun);
-                    let num_items = crate::ui::header::menu_len(menu_name, app.idun);
+                    let dropdown = crate::ui::header::dropdown_rect(
+                        term_area(),
+                        menu_name,
+                        app.idun,
+                        active_is_basic(app),
+                    );
+                    let num_items =
+                        crate::ui::header::menu_len(menu_name, app.idun, active_is_basic(app));
                     let in_dropdown = crate::ui::side_panel::point_in(dropdown, x as u16, y as u16);
                     if in_dropdown {
                         let item_row = y.saturating_sub(dropdown.y as usize).saturating_sub(1);
@@ -2354,6 +2425,7 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
                         }
                         PopupFocus::Spelling => handle_spelling_click(x, y, app),
                         PopupFocus::Dictionary => handle_dictionary_click(x, y, app),
+                        PopupFocus::BasicTool => handle_basic_tool_click(x, y, app),
                     }
                     skip_editor = true;
                 }
@@ -3136,6 +3208,221 @@ fn handle_reload_key(code: KeyCode, app: &mut App) {
             app.close_reload(choice);
         }
         _ => {}
+    }
+}
+
+fn active_is_basic(app: &App) -> bool {
+    app.active_buffer().language == crate::buffer::Language::Basic
+}
+
+fn idun_basic_tool_cursor(app: &App, area: ratatui::layout::Rect) -> (u16, u16) {
+    use crate::ui::popups::basic_tool::BasicToolFocus;
+    let state = app.basic_tool.as_ref().expect("basic tool open");
+    let popup = popups::basic_tool::basic_tool_rect(area, state.kind, true);
+    match state.focus {
+        BasicToolFocus::Primary | BasicToolFocus::Cancel => {
+            let ranges = popups::basic_tool::basic_tool_button_ranges(popup.width);
+            let idx = if state.focus == BasicToolFocus::Primary {
+                0
+            } else {
+                1
+            };
+            let x = popup
+                .x
+                .saturating_add(ranges[idx].0 as u16)
+                .saturating_sub(1);
+            (x, popups::basic_tool::button_row_y(popup, state.kind))
+        }
+        BasicToolFocus::Strip => (
+            popups::basic_tool::strip_mark_x(popup, state.strip_rem),
+            popups::basic_tool::strip_row_y(popup),
+        ),
+        BasicToolFocus::File => {
+            let field = popups::basic_tool::file_field(popup);
+            let col = popups::basic_tool::caret_column(&state.file, state.file_caret, field.width);
+            (field.x.saturating_add(col), field.y)
+        }
+        BasicToolFocus::Step => {
+            let field = popups::basic_tool::step_field(popup, state.kind);
+            let col = popups::basic_tool::caret_column(&state.step, state.step_caret, field.width);
+            (field.x.saturating_add(col), field.y)
+        }
+    }
+}
+
+fn handle_basic_tool_key(code: KeyCode, app: &mut App) -> bool {
+    use crate::ui::popups::basic_tool::BasicToolFocus;
+    let Some(state) = app.basic_tool.as_ref() else {
+        return true;
+    };
+    let focus = state.focus;
+    let on_field = matches!(focus, BasicToolFocus::File | BasicToolFocus::Step);
+    if app.active_menu.is_some() {
+        if !on_field {
+            return false;
+        }
+        match code {
+            KeyCode::Char(ch) if ch.is_ascii_digit() => {
+                if let Some(state) = app.basic_tool.as_mut() {
+                    state.type_char(ch);
+                }
+                true
+            }
+            KeyCode::Backspace => {
+                if let Some(state) = app.basic_tool.as_mut() {
+                    state.backspace();
+                }
+                true
+            }
+            _ => false,
+        }
+    } else {
+        basic_tool_key(code, app, focus);
+        true
+    }
+}
+
+fn basic_tool_key(
+    code: KeyCode,
+    app: &mut App,
+    focus: crate::ui::popups::basic_tool::BasicToolFocus,
+) {
+    use crate::ui::popups::basic_tool::BasicToolFocus;
+    let on_button = matches!(focus, BasicToolFocus::Primary | BasicToolFocus::Cancel);
+    let on_field = matches!(focus, BasicToolFocus::File | BasicToolFocus::Step);
+    if app.idun && on_button {
+        let delta = match code {
+            KeyCode::Left | KeyCode::Up => Some(-1),
+            KeyCode::Right | KeyCode::Down => Some(1),
+            _ => None,
+        };
+        if let Some(delta) = delta {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.nudge_button(delta);
+            }
+            return;
+        }
+    }
+    match code {
+        KeyCode::Esc => app.close_basic_tool(),
+        KeyCode::Tab => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.cycle(true);
+            }
+        }
+        KeyCode::BackTab => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.cycle(false);
+            }
+        }
+        KeyCode::Enter => {
+            if focus == BasicToolFocus::Cancel {
+                app.close_basic_tool();
+            } else {
+                app.basic_tool_submit();
+            }
+        }
+        KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if focus == BasicToolFocus::Strip => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.toggle_strip();
+            }
+        }
+        KeyCode::Left if on_field => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.move_caret(-1);
+            }
+        }
+        KeyCode::Right if on_field => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.move_caret(1);
+            }
+        }
+        KeyCode::Home if on_field => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.caret_home();
+            }
+        }
+        KeyCode::End if on_field => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.caret_end();
+            }
+        }
+        KeyCode::Backspace if on_field => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.backspace();
+            }
+        }
+        KeyCode::Delete if on_field => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.delete_forward();
+            }
+        }
+        KeyCode::Char(ch) => {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.type_char(ch);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_basic_tool_click(x: usize, y: usize, app: &mut App) {
+    use crate::ui::popups::basic_tool::{BasicToolFocus, FieldHit};
+    let Some(kind) = app.basic_tool.as_ref().map(|state| state.kind) else {
+        return;
+    };
+    let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
+    let term = Rect::new(0, 0, tw, th);
+    let popup = popups::basic_tool::basic_tool_rect(term, kind, app.idun);
+    let x = x as u16;
+    let y = y as u16;
+    let inside = x >= popup.x
+        && x < popup.x.saturating_add(popup.width)
+        && y >= popup.y
+        && y < popup.y.saturating_add(popup.height);
+    if !inside {
+        app.close_basic_tool();
+        return;
+    }
+    let ranges = popups::basic_tool::basic_tool_button_ranges(popup.width);
+    let local = x.saturating_sub(popup.x) as usize;
+    if y == popups::basic_tool::button_row_y(popup, kind) {
+        if (ranges[0].0..ranges[0].1).contains(&local) {
+            if let Some(state) = app.basic_tool.as_mut() {
+                state.focus = BasicToolFocus::Primary;
+            }
+            app.basic_tool_submit();
+            return;
+        }
+        if (ranges[1].0..ranges[1].1).contains(&local) {
+            app.close_basic_tool();
+            return;
+        }
+    }
+    let hit = app
+        .basic_tool
+        .as_ref()
+        .and_then(|state| popups::basic_tool::field_hit(popup, state, x, y));
+    if let Some(state) = app.basic_tool.as_mut() {
+        match hit {
+            Some(FieldHit::File(caret)) => {
+                state.focus = BasicToolFocus::File;
+                state.file_caret = caret;
+            }
+            Some(FieldHit::Step(caret)) => {
+                state.focus = BasicToolFocus::Step;
+                state.step_caret = caret;
+            }
+            Some(FieldHit::Yes) => {
+                state.focus = BasicToolFocus::Strip;
+                state.strip_rem = true;
+            }
+            Some(FieldHit::No) => {
+                state.focus = BasicToolFocus::Strip;
+                state.strip_rem = false;
+            }
+            None => {}
+        }
     }
 }
 
@@ -4006,6 +4293,7 @@ fn any_modal_open(app: &App) -> bool {
         || app.show_reload
         || app.spelling.is_some()
         || app.dictionary.is_some()
+        || app.basic_tool.is_some()
         || app.active_menu.is_some()
         || app.find_state.is_some()
         || app.goto_state.is_some()
@@ -4061,7 +4349,7 @@ fn handle_menu_action(app: &mut App) {
         Some(m) => m,
         None => return,
     };
-    let items = crate::ui::header::menu_items(&menu, app.idun);
+    let items = crate::ui::header::menu_items(&menu, app.idun, active_is_basic(app));
     let Some(label) = items.get(app.menu_selected) else {
         return;
     };
@@ -4111,6 +4399,12 @@ fn handle_menu_action(app: &mut App) {
         "Dictionary" => app.open_dictionary(),
         "Function List" => app.toggle_symbol_list(crate::ui::side_panel::PanelKind::Functions),
         "Variables List" => app.toggle_symbol_list(crate::ui::side_panel::PanelKind::Variables),
+        "Renumber Lines" => {
+            app.open_basic_tool(crate::ui::popups::basic_tool::BasicToolKind::Renumber)
+        }
+        "Compile to PRG" => {
+            app.open_basic_tool(crate::ui::popups::basic_tool::BasicToolKind::Compile)
+        }
         "Configure" => app.open_configure(),
         "Colors" => app.open_idun_colors(),
         "Themes" => app.open_themes(),
@@ -4516,6 +4810,15 @@ fn ui(f: &mut Frame, app: &mut App) {
         popups::themes::render(f, area, app.current_theme(), app);
     }
 
+    if app.basic_tool.is_some() {
+        let theme = app.current_theme().clone();
+        let hover = app.basic_tool_button_hover;
+        let idun = app.idun;
+        if let Some(state) = app.basic_tool.as_ref() {
+            popups::basic_tool::render(f, area, &theme, state, hover, idun);
+        }
+    }
+
     if app.show_file_dialog {
         popups::file_dialog::render(
             f,
@@ -4546,6 +4849,7 @@ fn ui(f: &mut Frame, app: &mut App) {
             app.current_theme(),
             app.menu_selected,
             app.idun,
+            active_is_basic(app),
         );
     }
 
@@ -7304,8 +7608,9 @@ mod startup_tests {
 #[cfg(test)]
 mod idun_app_tests {
     use super::{
-        any_modal_open, apply_bracketed_paste, bottom_bar_rows, compute_cursor_position,
-        desktop_ctrl_g, editor_ctrl_a, handle_goto_key, idun_ctrl, idun_focus_cursor, App,
+        active_is_basic, any_modal_open, apply_bracketed_paste, bottom_bar_rows,
+        compute_cursor_position, desktop_ctrl_g, editor_ctrl_a, handle_goto_key, idun_ctrl,
+        idun_focus_cursor, App,
     };
     use crossterm::event::KeyCode;
 
@@ -7477,6 +7782,7 @@ mod idun_app_tests {
             ratatui::layout::Rect::new(0, 0, 80, 24),
             "File",
             true,
+            active_is_basic(&app),
         );
         assert_eq!(x, rect.x + 1);
         assert_eq!(y, rect.y + 1 + 1);

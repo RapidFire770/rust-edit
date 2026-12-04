@@ -288,7 +288,7 @@ pub fn edit_menu_items() -> &'static [&'static str] {
 /// actually receives. Format has no portable chord (Ctrl+Shift+F arrives as
 /// Ctrl+F). Find & Replace opens the same bar as Ctrl+F (query focused; Tab
 /// reaches the replace field).
-pub fn tools_menu_items(idun: bool) -> Vec<String> {
+pub fn tools_menu_items(idun: bool, basic: bool) -> Vec<String> {
     let word_count = if idun {
         "Word Count"
     } else {
@@ -310,7 +310,7 @@ pub fn tools_menu_items(idun: bool) -> Vec<String> {
     } else {
         "Go to Line (Ctrl+G)"
     };
-    [
+    let mut items: Vec<String> = [
         "Find & Replace (Ctrl+F)",
         goto,
         word_count,
@@ -326,7 +326,12 @@ pub fn tools_menu_items(idun: bool) -> Vec<String> {
     ]
     .into_iter()
     .map(str::to_string)
-    .collect()
+    .collect();
+    if basic {
+        items.push("Renumber Lines...".to_string());
+        items.push("Compile to PRG...".to_string());
+    }
+    items
 }
 
 pub fn settings_menu_items(idun: bool) -> Vec<String> {
@@ -353,21 +358,21 @@ pub fn dispatch_label(label: &str) -> &str {
         .unwrap_or(label)
 }
 
-pub fn menu_items(name: &str, idun: bool) -> Vec<String> {
+pub fn menu_items(name: &str, idun: bool, basic: bool) -> Vec<String> {
     match name {
         "File" => file_menu_items(idun),
         "Edit" => edit_menu_items()
             .iter()
             .map(|item| (*item).to_string())
             .collect(),
-        "Tools" => tools_menu_items(idun),
+        "Tools" => tools_menu_items(idun, basic),
         "Settings" => settings_menu_items(idun),
         _ => Vec::new(),
     }
 }
 
-pub fn menu_len(name: &str, idun: bool) -> usize {
-    menu_items(name, idun).len()
+pub fn menu_len(name: &str, idun: bool, basic: bool) -> usize {
+    menu_items(name, idun, basic).len()
 }
 
 pub fn menu_x(name: &str) -> u16 {
@@ -397,11 +402,12 @@ pub fn render_dropdown(
     theme: &crate::theme::Theme,
     selected: usize,
     idun: bool,
+    basic: bool,
 ) {
     use ratatui::widgets::{Block, Borders, List, ListItem};
 
-    let item_strs = menu_items(menu, idun);
-    let dropdown_area = dropdown_rect(area, menu, idun);
+    let item_strs = menu_items(menu, idun, basic);
+    let dropdown_area = dropdown_rect(area, menu, idun, basic);
 
     let items: Vec<ListItem> = if idun {
         let row = idun_dropdown_style(theme);
@@ -462,8 +468,8 @@ pub fn render_dropdown(
 ///
 /// Height is the items plus the border, and it stops above the status row.
 /// Width fits the longest label (`> ` plus the text, inside the border).
-pub fn dropdown_rect(area: Rect, menu_name: &str, idun: bool) -> Rect {
-    let items = menu_items(menu_name, idun);
+pub fn dropdown_rect(area: Rect, menu_name: &str, idun: bool, basic: bool) -> Rect {
+    let items = menu_items(menu_name, idun, basic);
     let max_item_len = items.iter().map(|s| s.len()).max().unwrap_or(20);
     let width = (max_item_len as u16 + 4).max(26);
     let height = (items.len() as u16).saturating_add(2);
@@ -749,14 +755,14 @@ mod tests {
 
     #[test]
     fn idun_settings_menu_has_no_themes_entry() {
-        let items = menu_items("Settings", true);
+        let items = menu_items("Settings", true, false);
         assert!(items.iter().any(|item| item.starts_with("Help")));
         assert!(!items.iter().any(|item| item.contains("Themes")));
-        assert!(menu_items("Settings", false)
+        assert!(menu_items("Settings", false, false)
             .iter()
             .any(|item| item.contains("Themes")));
         assert!(items.iter().any(|item| item == "Colors..."));
-        assert!(!menu_items("Settings", false)
+        assert!(!menu_items("Settings", false, false)
             .iter()
             .any(|item| item == "Colors..."));
     }
@@ -770,15 +776,15 @@ mod tests {
 
     #[test]
     fn idun_file_and_tools_drop_chords_that_do_not_arrive() {
-        let file = menu_items("File", true);
+        let file = menu_items("File", true, false);
         assert_eq!(file.len(), 9);
         assert!(file.iter().any(|item| item == "Save As"));
         assert!(file.iter().any(|item| item == "Next Tab (Ctrl+R)"));
         assert!(!file.iter().any(|item| item.contains("Ctrl+Alt")));
-        let normal = menu_items("File", false);
+        let normal = menu_items("File", false, false);
         assert!(normal.iter().any(|item| item == "Save As (Ctrl+Alt+S)"));
 
-        let tools = menu_items("Tools", true);
+        let tools = menu_items("Tools", true, false);
         for label in [
             "Find & Replace (Ctrl+F)",
             "Go to Line",
@@ -805,7 +811,7 @@ mod tests {
 
     #[test]
     fn tools_menu_labels_match_working_shortcuts() {
-        let items = tools_menu_items(false);
+        let items = tools_menu_items(false, false);
         assert_eq!(
             items,
             &[
@@ -830,16 +836,30 @@ mod tests {
     }
 
     #[test]
+    fn tools_menu_appends_basic_items_for_a_bas_file() {
+        let plain = tools_menu_items(false, false);
+        let basic = tools_menu_items(false, true);
+        assert_eq!(plain.len(), 12);
+        assert_eq!(basic.len(), plain.len() + 2);
+        assert_eq!(basic[basic.len() - 2], "Renumber Lines...");
+        assert_eq!(basic[basic.len() - 1], "Compile to PRG...");
+        assert!(!plain.iter().any(|item| item.starts_with("Renumber")));
+    }
+
+    #[test]
     fn menu_len_matches_item_slices() {
-        assert_eq!(menu_len("File", false), file_menu_items(false).len());
-        assert_eq!(menu_len("Edit", false), edit_menu_items().len());
-        assert_eq!(menu_len("Tools", false), tools_menu_items(false).len());
+        assert_eq!(menu_len("File", false, false), file_menu_items(false).len());
+        assert_eq!(menu_len("Edit", false, false), edit_menu_items().len());
         assert_eq!(
-            menu_len("Settings", false),
+            menu_len("Tools", false, false),
+            tools_menu_items(false, false).len()
+        );
+        assert_eq!(
+            menu_len("Settings", false, false),
             settings_menu_items(false).len()
         );
-        assert_eq!(menu_len("Edit", false), 6);
-        assert_eq!(menu_len("Tools", false), 12);
+        assert_eq!(menu_len("Edit", false, false), 6);
+        assert_eq!(menu_len("Tools", false, false), 12);
         assert_eq!(MENU_ORDER, ["File", "Edit", "Tools", "Settings"]);
     }
 
@@ -856,7 +876,7 @@ mod tests {
                 "Select All (Ctrl+A)",
             ]
         );
-        assert_eq!(menu_len("Edit", false), 6);
+        assert_eq!(menu_len("Edit", false, false), 6);
         assert_eq!(MENU_ORDER, ["File", "Edit", "Tools", "Settings"]);
     }
 
@@ -910,7 +930,7 @@ mod tests {
     #[test]
     fn test_dropdown_rect_file() {
         let area = Rect::new(0, 0, 100, 50);
-        let rect = dropdown_rect(area, "File", false);
+        let rect = dropdown_rect(area, "File", false, false);
         assert_eq!(rect.x, 0);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 26);
@@ -920,7 +940,7 @@ mod tests {
     #[test]
     fn test_dropdown_rect_edit() {
         let area = Rect::new(0, 0, 100, 50);
-        let rect = dropdown_rect(area, "Edit", false);
+        let rect = dropdown_rect(area, "Edit", false, false);
         assert_eq!(rect.x, 7);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 26);
@@ -930,17 +950,21 @@ mod tests {
     #[test]
     fn test_dropdown_rect_tools() {
         let area = Rect::new(0, 0, 100, 50);
-        let rect = dropdown_rect(area, "Tools", false);
+        let rect = dropdown_rect(area, "Tools", false, false);
         assert_eq!(rect.x, 14);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 30);
         assert_eq!(rect.height, 14);
+
+        let small = Rect::new(0, 0, 80, 24);
+        let basic = dropdown_rect(small, "Tools", false, true);
+        assert_eq!(basic.height, 16);
     }
 
     #[test]
     fn test_dropdown_rect_settings() {
         let area = Rect::new(0, 0, 100, 50);
-        let rect = dropdown_rect(area, "Settings", false);
+        let rect = dropdown_rect(area, "Settings", false, false);
         assert_eq!(rect.x, 22);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 26);

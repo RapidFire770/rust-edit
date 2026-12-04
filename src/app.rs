@@ -11,6 +11,7 @@ use crate::idun::{apply_idun_palette, IdunPalette, IdunRole};
 use crate::syntax::SyntaxHighlighter;
 use crate::theme::Theme;
 use crate::ui::find::{FindFocus, FindState};
+use crate::ui::popups::basic_tool::{BasicToolFocus, BasicToolKind, BasicToolState};
 use crate::utils::clipboard::ClipboardWrapper;
 use ratatui::layout::Rect;
 use std::collections::VecDeque;
@@ -238,6 +239,10 @@ pub struct App {
     /// Personal-word list. `None` when it is closed. The word editor, when
     /// open, lives inside this state and is painted on top of the list.
     pub dictionary: Option<crate::ui::popups::dictionary::DictionaryState>,
+    /// Renumber Lines / Compile to PRG. `None` when the dialog is closed.
+    pub basic_tool: Option<BasicToolState>,
+    /// 0 = primary, 1 = Cancel. `None` when the pointer is off both buttons.
+    pub basic_tool_button_hover: Option<usize>,
     /// Tests point dictionary reads and writes here so they never touch the
     /// real `dictionary.txt`. `None` means the list is empty and writes fail.
     #[cfg(test)]
@@ -259,6 +264,7 @@ pub enum PopupFocus {
     WordCount,
     Spelling,
     Dictionary,
+    BasicTool,
 }
 
 /// Result of a successful open. `loaded` is false when an existing tab was
@@ -294,6 +300,25 @@ fn recent_project_entries(paths: &[String]) -> Vec<crate::ui::popups::file_brows
             }
         })
         .collect()
+}
+
+fn parse_basic_step(text: &str) -> Option<u32> {
+    let step = text.parse::<u32>().ok()?;
+    if (1..=63999).contains(&step) {
+        Some(step)
+    } else {
+        None
+    }
+}
+
+fn write_prg(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut file = std::fs::File::create(path)?;
+    std::io::Write::write_all(&mut file, bytes)
 }
 
 impl App {
@@ -472,6 +497,8 @@ impl App {
             spell_seen: None,
             spelling: None,
             dictionary: None,
+            basic_tool: None,
+            basic_tool_button_hover: None,
             #[cfg(test)]
             dictionary_path_override: None,
         }
@@ -3380,6 +3407,8 @@ impl App {
             Some(PopupFocus::Help)
         } else if self.show_word_count {
             Some(PopupFocus::WordCount)
+        } else if self.basic_tool.is_some() {
+            Some(PopupFocus::BasicTool)
         } else {
             None
         }
@@ -3387,6 +3416,125 @@ impl App {
 
     pub fn popup_is_open(&self) -> bool {
         self.popup_focus().is_some()
+    }
+
+    pub fn open_basic_tool(&mut self, kind: BasicToolKind) {
+        if self.popup_is_open() {
+            return;
+        }
+        self.close_menu();
+        self.basic_tool_button_hover = None;
+        let step = "10".to_string();
+        let state = match kind {
+            BasicToolKind::Renumber => BasicToolState {
+                kind,
+                file: String::new(),
+                file_caret: 0,
+                step,
+                step_caret: 2,
+                strip_rem: false,
+                focus: BasicToolFocus::Step,
+                notice: String::new(),
+            },
+            BasicToolKind::Compile => {
+                let file = self
+                    .active_buffer()
+                    .path
+                    .as_ref()
+                    .map(|path| crate::basic::prg_path(path).to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "untitled.prg".to_string());
+                let file_caret = file.chars().count();
+                BasicToolState {
+                    kind,
+                    file,
+                    file_caret,
+                    step,
+                    step_caret: 2,
+                    strip_rem: false,
+                    focus: BasicToolFocus::File,
+                    notice: String::new(),
+                }
+            }
+        };
+        self.basic_tool = Some(state);
+    }
+
+    pub fn close_basic_tool(&mut self) {
+        self.basic_tool = None;
+        self.basic_tool_button_hover = None;
+    }
+
+    pub fn basic_tool_submit(&mut self) {
+        let Some(state) = self.basic_tool.as_ref() else {
+            return;
+        };
+        if state.focus == BasicToolFocus::Cancel {
+            self.close_basic_tool();
+            return;
+        }
+        let kind = state.kind;
+        let step_text = state.step.clone();
+        let strip_rem = state.strip_rem;
+        let file = state.file.clone();
+        let Some(step) = parse_basic_step(&step_text) else {
+            if let Some(state) = self.basic_tool.as_mut() {
+                state.notice = "Step must be 1 to 63999".to_string();
+            }
+            return;
+        };
+        match kind {
+            BasicToolKind::Renumber => self.submit_renumber(step),
+            BasicToolKind::Compile => self.submit_compile(step, strip_rem, &file),
+        }
+    }
+
+    fn submit_renumber(&mut self, step: u32) {
+        let source = self.active_buffer().text();
+        match crate::basic::renumber(&source, step) {
+            Ok(text) => {
+                self.active_buffer_mut().replace_document(&text);
+                self.format_status = Some("Renumbered".to_string());
+                self.close_basic_tool();
+            }
+            Err(err) => {
+                if let Some(state) = self.basic_tool.as_mut() {
+                    state.notice = err.to_string();
+                }
+            }
+        }
+    }
+
+    fn submit_compile(&mut self, step: u32, strip_rem: bool, file: &str) {
+        let name = self
+            .active_buffer()
+            .path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "untitled".to_string());
+        let source = self.active_buffer().text();
+        let read = |path: &Path| std::fs::read_to_string(path).map_err(|err| err.to_string());
+        let bytes = match crate::basic::compile(&source, &name, &read, step, strip_rem) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                if let Some(state) = self.basic_tool.as_mut() {
+                    state.notice = err.to_string();
+                }
+                return;
+            }
+        };
+        let path = PathBuf::from(file);
+        if let Err(err) = write_prg(&path, &bytes) {
+            if let Some(state) = self.basic_tool.as_mut() {
+                state.notice = err.to_string();
+            }
+            return;
+        }
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file.to_string());
+        self.format_status = Some(format!("Wrote {file_name}"));
+        self.close_basic_tool();
     }
 
     pub fn open_help(&mut self) {
@@ -7528,5 +7676,53 @@ mod tests {
         assert_eq!(cursor, target);
         assert!(scroll > 0);
         assert!(app.goto_state.is_none());
+    }
+
+    #[test]
+    fn renumber_dialog_rewrites_the_bas_buffer_as_one_undo() {
+        let mut app = App::new(&[], false);
+        app.buffers[0].rope = ropey::Rope::from_str("10 PRINT\n20 GOTO 10\n");
+        app.buffers[0].language = crate::buffer::Language::Basic;
+        app.open_basic_tool(crate::ui::popups::basic_tool::BasicToolKind::Renumber);
+        app.basic_tool.as_mut().unwrap().step = "5".into();
+        app.basic_tool_submit();
+        assert!(app.basic_tool.is_none());
+        assert_eq!(app.active_buffer().text(), "5 PRINT\n10 GOTO 5\n");
+        assert!(app.active_buffer().is_modified);
+        app.undo();
+        assert_eq!(app.active_buffer().text(), "10 PRINT\n20 GOTO 10\n");
+    }
+
+    #[test]
+    fn renumber_keeps_the_dialog_when_the_step_is_empty() {
+        let mut app = App::new(&[], false);
+        app.buffers[0].language = crate::buffer::Language::Basic;
+        app.open_basic_tool(crate::ui::popups::basic_tool::BasicToolKind::Renumber);
+        app.basic_tool.as_mut().unwrap().step.clear();
+        app.basic_tool_submit();
+        let notice = app.basic_tool.as_ref().unwrap().notice.clone();
+        assert!(notice.contains("Step must be 1 to 63999"), "{notice}");
+    }
+
+    #[test]
+    fn compile_dialog_writes_the_prg_without_editing_the_buffer() {
+        let dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/basic-tool-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bas = dir.join("dice.bas");
+        let mut app = App::new(&[], false);
+        app.buffers[0].rope = ropey::Rope::from_str("10 PRINT \"HI\"\n");
+        app.buffers[0].language = crate::buffer::Language::Basic;
+        app.buffers[0].path = Some(bas);
+        let before = app.active_buffer().text();
+        app.open_basic_tool(crate::ui::popups::basic_tool::BasicToolKind::Compile);
+        app.basic_tool_submit();
+        assert!(app.basic_tool.is_none());
+        assert_eq!(app.active_buffer().text(), before);
+        assert!(!app.active_buffer().is_modified);
+        assert_eq!(app.format_status.as_deref(), Some("Wrote dice.prg"));
+        assert!(dir.join("dice.prg").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
