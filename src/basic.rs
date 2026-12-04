@@ -1213,6 +1213,343 @@ fn assignment_after(rest: &str) -> bool {
     matches!(rest.chars().next(), Some('=' | '$' | '%' | '(' | '[' | '{'))
 }
 
+fn basic_error(line: Option<usize>, message: impl Into<String>) -> BasicError {
+    BasicError {
+        file: String::new(),
+        line,
+        message: message.into(),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LineHead {
+    Directive,
+    Plain,
+    Number { start: usize, end: usize, old: u32 },
+}
+
+/// A numbered line starts with a decimal integer after whitespace.
+/// `#` and `;` lines are directives. A value past 63999 is too big.
+fn line_head(line: &str) -> Result<LineHead, BasicError> {
+    let Some(start) = line.find(|ch: char| !ch.is_whitespace()) else {
+        return Ok(LineHead::Plain);
+    };
+    let rest = &line[start..];
+    if rest.starts_with('#') || rest.starts_with(';') {
+        return Ok(LineHead::Directive);
+    }
+    if !rest.starts_with(|ch: char| ch.is_ascii_digit()) {
+        return Ok(LineHead::Plain);
+    }
+    let end_rel = rest
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let old = rest[..end_rel]
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n <= 63999)
+        .ok_or_else(|| basic_error(None, "line number too big"))?;
+    Ok(LineHead::Number {
+        start,
+        end: start + end_rel,
+        old,
+    })
+}
+
+pub fn renumber(source: &str, step: u32) -> Result<String, BasicError> {
+    if step == 0 || step > 63999 {
+        return Err(basic_error(None, "step must be 1 to 63999"));
+    }
+    let keep_nl = source.ends_with('\n');
+    let mut parts: Vec<&str> = source.split('\n').collect();
+    if keep_nl {
+        parts.pop();
+    }
+    let lines: Vec<&str> = parts
+        .iter()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+
+    let mut heads = Vec::with_capacity(lines.len());
+    let mut map: HashMap<u32, u32> = HashMap::new();
+    let mut count = 0u64;
+    for line in &lines {
+        match line_head(line)? {
+            LineHead::Number { start, end, old } => {
+                if map.contains_key(&old) {
+                    return Err(basic_error(None, format!("duplicate line {old}")));
+                }
+                count += 1;
+                let new = (step as u64)
+                    .checked_mul(count)
+                    .filter(|n| *n <= 63999)
+                    .ok_or_else(|| basic_error(None, "line number too big"))?;
+                map.insert(old, new as u32);
+                heads.push(LineHead::Number { start, end, old });
+            }
+            other => heads.push(other),
+        }
+    }
+    if map.is_empty() {
+        return Err(basic_error(None, "no line numbers"));
+    }
+
+    let mut out_lines = Vec::with_capacity(lines.len());
+    for (idx, line) in lines.iter().enumerate() {
+        let src_line = idx + 1;
+        let rewritten = match heads[idx] {
+            LineHead::Directive => line.to_string(),
+            LineHead::Plain => rewrite_jumps(line, src_line, &map)?,
+            LineHead::Number { start, end, old } => {
+                let mut text = String::new();
+                text.push_str(&line[..start]);
+                text.push_str(&map[&old].to_string());
+                text.push_str(&rewrite_jumps(&line[end..], src_line, &map)?);
+                text
+            }
+        };
+        out_lines.push(rewritten);
+    }
+    let mut out = out_lines.join("\n");
+    if keep_nl {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+fn rewrite_jumps(
+    src: &str,
+    src_line: usize,
+    map: &HashMap<u32, u32>,
+) -> Result<String, BasicError> {
+    let mut scan = RenumScan {
+        src,
+        i: 0,
+        out: String::with_capacity(src.len()),
+        map,
+        src_line,
+        in_data: false,
+        want_number: false,
+        after_go: false,
+        allow_assign: false,
+        mode: Mode::Code,
+    };
+    scan.run()?;
+    Ok(scan.out)
+}
+
+struct RenumScan<'a> {
+    src: &'a str,
+    i: usize,
+    out: String,
+    map: &'a HashMap<u32, u32>,
+    src_line: usize,
+    in_data: bool,
+    want_number: bool,
+    after_go: bool,
+    allow_assign: bool,
+    mode: Mode,
+}
+
+impl<'a> RenumScan<'a> {
+    fn run(&mut self) -> Result<(), BasicError> {
+        while self.i < self.src.len() {
+            match self.mode {
+                Mode::Rem => {
+                    self.out.push_str(&self.src[self.i..]);
+                    break;
+                }
+                Mode::JumpList => self.jump_list(),
+                Mode::Jump => self.jump()?,
+                Mode::Code => self.code()?,
+            }
+        }
+        Ok(())
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.src[self.i..].chars().next()
+    }
+
+    fn rest(&self) -> &str {
+        &self.src[self.i..]
+    }
+
+    fn copy_src(&mut self, len: usize) {
+        let end = self.i + len;
+        self.out.push_str(&self.src[self.i..end]);
+        self.i = end;
+    }
+
+    fn take_space(&mut self) -> bool {
+        match self.peek() {
+            Some(ch @ (' ' | '\t')) => {
+                self.out.push(ch);
+                self.i += ch.len_utf8();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Copy a quote through its closer. An unclosed quote runs to the end of the line.
+    fn take_string(&mut self, quote: char) {
+        let Some(ch) = self.peek() else {
+            return;
+        };
+        self.out.push(ch);
+        self.i += ch.len_utf8();
+        while let Some(ch) = self.peek() {
+            self.out.push(ch);
+            self.i += ch.len_utf8();
+            if ch == quote {
+                break;
+            }
+        }
+    }
+
+    fn take_operand(&mut self) -> Result<(), BasicError> {
+        let rest = self.rest();
+        let end = rest
+            .find(|ch: char| !ch.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let old = rest[..end]
+            .parse::<u64>()
+            .map_err(|_| basic_error(None, "line number too big"))?;
+        let new = u32::try_from(old)
+            .ok()
+            .filter(|n| *n <= 63999)
+            .and_then(|key| self.map.get(&key).copied())
+            .ok_or_else(|| basic_error(Some(self.src_line), format!("no line {old}")))?;
+        self.out.push_str(&new.to_string());
+        self.i += end;
+        Ok(())
+    }
+
+    fn note_keyword(&mut self, byte: u8) {
+        if byte == 0x83 {
+            self.in_data = true;
+        }
+        if byte == 0x8A {
+            self.want_number = true;
+        }
+        if matches!(byte, 0x89 | 0x8D | 0xCB | 0xA7) {
+            self.mode = Mode::Jump;
+            self.allow_assign = byte == 0xA7;
+            self.after_go = byte == 0xCB;
+            return;
+        }
+        if byte == 0x8F && !self.in_data {
+            self.mode = Mode::Rem;
+            return;
+        }
+        self.mode = Mode::Code;
+    }
+
+    fn code(&mut self) -> Result<(), BasicError> {
+        if self.want_number {
+            if self.take_space() {
+                return Ok(());
+            }
+            if self.peek().is_some_and(|ch| ch.is_ascii_digit()) {
+                self.take_operand()?;
+                self.want_number = false;
+                return Ok(());
+            }
+            self.want_number = false;
+        }
+        let Some(ch) = self.peek() else {
+            return Ok(());
+        };
+        if ch == '"' || ch == '\'' {
+            self.take_string(ch);
+            return Ok(());
+        }
+        if self.take_space() {
+            return Ok(());
+        }
+        if ch == ':' {
+            self.out.push(':');
+            self.i += 1;
+            self.in_data = false;
+            return Ok(());
+        }
+        if let Some((name, byte)) = keyword_at(self.rest()) {
+            let len = name.len();
+            self.copy_src(len);
+            self.note_keyword(byte);
+            return Ok(());
+        }
+        if word_at(self.rest(), "ELSE") {
+            self.copy_src(4);
+            self.want_number = true;
+            return Ok(());
+        }
+        self.out.push(ch);
+        self.i += ch.len_utf8();
+        Ok(())
+    }
+
+    fn jump(&mut self) -> Result<(), BasicError> {
+        if self.take_space() {
+            return Ok(());
+        }
+        if self.after_go {
+            if let Some((name, _)) = jump_keyword_at(self.rest()) {
+                if name.eq_ignore_ascii_case("TO") {
+                    let len = name.len();
+                    self.copy_src(len);
+                    self.after_go = false;
+                    return Ok(());
+                }
+            }
+            if word_at(self.rest(), "SUB") {
+                self.copy_src(3);
+                self.after_go = false;
+                return Ok(());
+            }
+            self.after_go = false;
+        }
+        if let Some((name, byte)) = jump_keyword_at(self.rest()) {
+            let len = name.len();
+            self.copy_src(len);
+            self.note_keyword(byte);
+            return Ok(());
+        }
+        if self.peek().is_some_and(|ch| ch.is_ascii_digit()) {
+            self.take_operand()?;
+            self.mode = Mode::JumpList;
+            return Ok(());
+        }
+        if self.peek().is_some_and(is_ident_start) {
+            let len = ident_at(self.rest()).len();
+            let assign = self.allow_assign && assignment_after(&self.rest()[len..]);
+            self.copy_src(len);
+            self.mode = if assign { Mode::Code } else { Mode::JumpList };
+            return Ok(());
+        }
+        self.mode = Mode::Code;
+        Ok(())
+    }
+
+    fn jump_list(&mut self) {
+        let Some(ch) = self.peek() else {
+            return;
+        };
+        if matches!(ch, ' ' | '\t' | ',') {
+            self.out.push(ch);
+            self.i += ch.len_utf8();
+            if ch == ',' {
+                self.mode = Mode::Jump;
+                self.after_go = false;
+                self.allow_assign = false;
+            }
+            return;
+        }
+        self.mode = Mode::Code;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1418,5 +1755,131 @@ mod tests {
             prg_path(Path::new("foo.bas.bak")),
             PathBuf::from("foo.bas.bak.prg")
         );
+    }
+
+    #[test]
+    fn renumber_rewrites_numbers_and_jumps() {
+        let cases = [
+            ("10 PRINT\n20 GOTO 10\n", 5, "5 PRINT\n10 GOTO 5\n"),
+            ("30 GOTO 10\n10 END\n", 10, "10 GOTO 20\n20 END\n"),
+            ("10PRINT \"HI\"\n", 20, "20PRINT \"HI\"\n"),
+            ("10 PRINT \"GOTO 10\"\n", 20, "20 PRINT \"GOTO 10\"\n"),
+            ("10 REM GOTO 10\n", 20, "20 REM GOTO 10\n"),
+            ("10 DATA 10\n", 20, "20 DATA 10\n"),
+            ("10 END\nMENU:\nGOTO 10\n", 10, "10 END\nMENU:\nGOTO 10\n"),
+            ("10 END\nMENU: GOTO 10\n", 20, "20 END\nMENU: GOTO 20\n"),
+            ("10 END\n20 RUN 10\n", 5, "5 END\n10 RUN 5\n"),
+            (
+                "10 END\n20 IF A THEN 10 ELSE 10\n",
+                5,
+                "5 END\n10 IF A THEN 5 ELSE 5\n",
+            ),
+        ];
+        for (src, step, expect) in cases {
+            assert_eq!(renumber(src, step).unwrap(), expect, "{src}");
+        }
+        assert!(renumber("MENU:\nPRINT \"A\"\n", 10)
+            .unwrap_err()
+            .to_string()
+            .contains("no line numbers"));
+        assert!(renumber("10 GOTO 99\n", 10)
+            .unwrap_err()
+            .to_string()
+            .contains("no line 99"));
+        assert!(renumber("10 PRINT\n10 END\n", 10)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate line 10"));
+        assert!(renumber("10 END\n", 0)
+            .unwrap_err()
+            .to_string()
+            .contains("step must be 1 to 63999"));
+        assert!(renumber("10 END\n", 64000)
+            .unwrap_err()
+            .to_string()
+            .contains("step must be 1 to 63999"));
+    }
+
+    #[test]
+    fn renumber_follows_quotes_data_and_spacing() {
+        let cases = [
+            ("  10 PRINT\n", 20, "  20 PRINT\n"),
+            ("20 GOTO 010\n10 END\n", 5, "5 GOTO 10\n10 END\n"),
+            (
+                "10 ON A GOTO 20,30\n20 END\n30 END\n",
+                5,
+                "5 ON A GOTO 10,15\n10 END\n15 END\n",
+            ),
+            (
+                "10 ON A GOTO 20, 30\n20 END\n30 END\n",
+                5,
+                "5 ON A GOTO 10, 15\n10 END\n15 END\n",
+            ),
+            ("10 GO TO 20\n20 END\n", 5, "5 GO TO 10\n10 END\n"),
+            ("10 GO SUB 20\n20 END\n", 5, "5 GO SUB 10\n10 END\n"),
+            ("10 goto 20\n20 end\n", 5, "5 goto 10\n10 end\n"),
+            ("10 IF A THEN B=1\n", 20, "20 IF A THEN B=1\n"),
+            ("10 PRINT 'GOTO 99'\n", 20, "20 PRINT 'GOTO 99'\n"),
+            ("10 PRINT \"GOTO 99\n", 20, "20 PRINT \"GOTO 99\n"),
+            ("10 PRINT:REM GOTO 99\n", 20, "20 PRINT:REM GOTO 99\n"),
+            ("10 END\n# GOTO 99\n", 10, "10 END\n# GOTO 99\n"),
+            ("10 END\n; GOTO 99\n", 10, "10 END\n; GOTO 99\n"),
+            ("10 END\nMENU: GOTO MENU\n", 20, "20 END\nMENU: GOTO MENU\n"),
+            (
+                "10 DATA 10:GOTO 20\n20 END\n",
+                5,
+                "5 DATA 10:GOTO 10\n10 END\n",
+            ),
+            ("10 DATA GOTO 20\n20 END\n", 5, "5 DATA GOTO 10\n10 END\n"),
+            (
+                "10 DATA REM:GOTO 20\n20 END\n",
+                5,
+                "5 DATA REM:GOTO 10\n10 END\n",
+            ),
+            ("10 DATA 1,-2\n", 20, "20 DATA 1,-2\n"),
+            ("10 GOTO 20\r\n20 END\r\n", 5, "5 GOTO 10\n10 END\n"),
+            ("10 END", 20, "20 END"),
+            ("10\n\n20 GOTO 10\n", 5, "5\n\n10 GOTO 5\n"),
+        ];
+        for (src, step, expect) in cases {
+            assert_eq!(renumber(src, step).unwrap(), expect, "{src}");
+        }
+        assert_eq!(
+            renumber("10 GOTO 99\n", 10).unwrap_err().to_string(),
+            "Line 1: no line 99"
+        );
+        assert_eq!(
+            renumber("10 END\n20 GOTO 99\n", 10)
+                .unwrap_err()
+                .to_string(),
+            "Line 2: no line 99"
+        );
+        assert_eq!(
+            renumber("MENU:\nPRINT \"A\"\n", 10)
+                .unwrap_err()
+                .to_string(),
+            "no line numbers"
+        );
+        assert_eq!(
+            renumber("10 PRINT\n10 END\n", 10).unwrap_err().to_string(),
+            "duplicate line 10"
+        );
+        assert_eq!(
+            renumber("010 PRINT\n10 END\n", 10).unwrap_err().to_string(),
+            "duplicate line 10"
+        );
+        assert_eq!(
+            renumber("10 END\n", 0).unwrap_err().to_string(),
+            "step must be 1 to 63999"
+        );
+        assert_eq!(
+            renumber("64000 END\n", 10).unwrap_err().to_string(),
+            "line number too big"
+        );
+        assert_eq!(
+            renumber("10 END\n20 END\n", 40000).unwrap_err().to_string(),
+            "line number too big"
+        );
+        assert_eq!(renumber("10 END\n", 63999).unwrap(), "63999 END\n");
     }
 }
