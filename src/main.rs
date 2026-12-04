@@ -57,6 +57,8 @@ enum Startup {
     },
     /// Print `rust-edit <version>` and exit.
     Version,
+    /// Print the option list and exit.
+    Help,
     /// Compile one `.bas` file to a PRG and exit.
     Bas2Prg {
         input: String,
@@ -68,10 +70,11 @@ enum Startup {
     Bas2PrgUsage,
 }
 
-/// `--version` and `-V` print the version. `--` ends flag parsing so a file
-/// named `--version` can still be opened. `--bas2prg` compiles one `.bas`
-/// file and exits. Every other argument is a path, including names that
-/// start with `-`.
+/// `-h` and `--help` print the option list. `--version` and `-V` print the
+/// version. The first of those flags wins. `--` ends flag parsing so a file
+/// named `--help` can still be opened. `--bas2prg` compiles one `.bas` file
+/// and exits. Every other argument is a path, including names that start
+/// with `-`.
 fn startup_from_args<I>(args: I) -> Startup
 where
     I: IntoIterator,
@@ -94,6 +97,7 @@ where
         match arg {
             "--" => literal = true,
             "--version" | "-V" => return Startup::Version,
+            "-h" | "--help" => return Startup::Help,
             "--bas2prg" => bas2prg = true,
             "--idun" | "--no-idun" if bas2prg => return Startup::Bas2PrgUsage,
             "--idun" => idun = Some(true),
@@ -132,10 +136,41 @@ where
     }
 }
 
+fn cli_help() -> String {
+    format!(
+        "\
+rust-edit {version}
+{description}
+
+Usage:
+  rust-edit [options] [file...]
+  rust-edit --bas2prg [-o output.prg] [--step N] [--strip-rem] file.bas
+
+Options:
+  -h, --help     Show this help and exit
+  -V, --version  Print the version and exit
+  --idun         Use the Idun cartridge layout for this run
+  --no-idun      Use the desktop layout for this run
+  --             Treat later arguments as file names
+
+  --bas2prg      Compile one .bas file to a PRG and exit
+  -o, --output   PRG path (default: the .bas name with a .prg suffix)
+  --step N       Line step, default 10
+  --strip-rem    Leave REM comments out of the PRG
+",
+        version = env!("CARGO_PKG_VERSION"),
+        description = env!("CARGO_PKG_DESCRIPTION"),
+    )
+}
+
 fn main() -> Result<()> {
     let (files, flag) = match startup_from_args(std::env::args().skip(1)) {
         Startup::Version => {
             println!("rust-edit {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Startup::Help => {
+            print!("{}", cli_help());
             return Ok(());
         }
         Startup::Bas2PrgUsage => {
@@ -7476,6 +7511,57 @@ mod startup_tests {
     fn version_flags_are_not_filenames() {
         assert_eq!(startup_from_args(["--version"]), Startup::Version);
         assert_eq!(startup_from_args(["-V"]), Startup::Version);
+    }
+
+    #[test]
+    fn help_flags_are_not_filenames() {
+        assert_eq!(startup_from_args(["--help"]), Startup::Help);
+        assert_eq!(startup_from_args(["-h"]), Startup::Help);
+    }
+
+    #[test]
+    fn help_wins_beside_a_path_and_bas2prg() {
+        assert_eq!(startup_from_args(["notes.md", "--help"]), Startup::Help);
+        assert_eq!(
+            startup_from_args(["--bas2prg", "a.bas", "-h"]),
+            Startup::Help
+        );
+        assert_eq!(startup_from_args(["--help", "--version"]), Startup::Help);
+        assert_eq!(startup_from_args(["--version", "--help"]), Startup::Version);
+    }
+
+    #[test]
+    fn double_dash_keeps_a_help_looking_filename() {
+        assert_eq!(
+            startup_from_args(["--", "-h"]),
+            Startup::Run {
+                files: vec!["-h".into()],
+                idun: None,
+            }
+        );
+        assert_eq!(
+            startup_from_args(["--", "--help"]),
+            Startup::Run {
+                files: vec!["--help".into()],
+                idun: None,
+            }
+        );
+    }
+
+    #[test]
+    fn help_text_lists_the_options() {
+        let text = super::cli_help();
+        assert!(text.contains(env!("CARGO_PKG_DESCRIPTION")));
+        for needle in [
+            "--bas2prg",
+            "--step",
+            "--strip-rem",
+            "-o",
+            "--idun",
+            "--version",
+        ] {
+            assert!(text.contains(needle), "{needle} missing from help");
+        }
     }
 
     #[test]

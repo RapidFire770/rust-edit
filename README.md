@@ -93,13 +93,14 @@ Start on an empty tab, or name the files to open:
 ```bash
 rust-edit
 rust-edit notes.md src/main.rs
+rust-edit --help
 rust-edit --version
 ```
 
-`--version` and `-V` print the version and exit. `--` ends option parsing, so a file that is itself named `--version` still opens:
+`-h` and `--help` list the options and exit. `--version` and `-V` print the version and exit. `--` ends option parsing, so a file that is itself named `--help` or `--version` still opens:
 
 ```bash
-rust-edit -- --version
+rust-edit -- --help
 ```
 
 Every other argument is a path to open.
