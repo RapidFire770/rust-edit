@@ -3,6 +3,7 @@
 #![allow(unreachable_patterns)]
 
 mod app;
+mod basic;
 mod buffer;
 mod config;
 mod file_watch;
