@@ -115,6 +115,16 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
             ],
         ),
         (
+            "BASIC",
+            vec![
+                ("Renumber Lines", "Tools, on a .bas file"),
+                ("", "Step starts at 10"),
+                ("Compile to PRG", "Tools, on a .bas file"),
+                ("", "Step 10, asks about REM"),
+                ("--bas2prg", "Compile a file and exit"),
+            ],
+        ),
+        (
             "Navigation",
             vec![
                 ("Arrows / Home / End", "Move cursor"),
@@ -241,6 +251,9 @@ fn idun_help_rows() -> &'static [Row<'static>] {
         ("Ctrl+J / Ctrl+K", "Dedent, toggle comment"),
         ("Buttons", "Left/Right/Tab, then Enter"),
         ("Save As, lists, spelling", "On the File or Tools menu"),
+        ("Renumber Lines", "Tools on a .bas file. Step starts at 10"),
+        ("Compile to PRG", "Tools on a .bas file. Step 10, asks REM"),
+        ("--bas2prg", "Compile a .bas file, then exit"),
         ("Colors", "Settings. Recolor text and the UI"),
         ("F1-F8 and Alt", "Do not arrive"),
     ]
@@ -576,7 +589,7 @@ pub fn render(
             1,
         );
         let footer = if idun {
-            "Esc closes."
+            "Esc closes. Up/Down scroll."
         } else {
             "Press F1 or Esc to close. Tab or 1/2/3 to switch sections."
         };
@@ -727,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn idun_help_is_one_commodore_page() {
+    fn idun_help_scrolls_past_one_page() {
         let text = idun_help_text();
         assert!(!text.contains("F7"), "{text}");
         assert!(!text.contains("Alt+F"), "{text}");
@@ -752,6 +765,9 @@ mod tests {
             "Ctrl+J / Ctrl+K",
             "Buttons",
             "Save As, lists, spelling",
+            "Renumber Lines",
+            "Compile to PRG",
+            "--bas2prg",
             "Colors",
             "F1-F8 and Alt",
         ] {
@@ -764,17 +780,16 @@ mod tests {
         assert!(!text.contains('←'), "{text}");
         assert!(!text.contains('–'), "{text}");
         let popup = help_rect(Rect::new(0, 0, 80, 24), true);
-        assert!(
-            !help_overflow_bar(HelpTab::Shortcuts, popup, 0, true).overflowing(),
-            "{} rows, body {}",
-            idun_help_rows().len(),
-            help_body_area(popup, true).height
+        assert!(help_overflow_bar(HelpTab::Shortcuts, popup, 0, true).overflowing());
+        assert_eq!(
+            clamp_help_scroll(u16::MAX, HelpTab::Shortcuts, popup, true),
+            3
         );
         for (key, desc) in idun_help_rows() {
             assert!(key.is_ascii() && desc.is_ascii(), "{key} / {desc}");
             let pad = 28usize.saturating_sub(key.chars().count());
             let width = 2 + key.chars().count() + pad + 2 + desc.chars().count();
-            assert!(width <= 78, "{key} / {desc} is {width} columns");
+            assert!(width <= 77, "{key} / {desc} is {width} columns");
         }
     }
 
@@ -796,6 +811,15 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("Syntax highlighting ("), "{text}");
+    }
+
+    #[test]
+    fn desktop_help_lists_the_basic_tools() {
+        let text = shortcuts_text();
+        assert!(text.contains("Renumber Lines"), "{text}");
+        assert!(text.contains("Compile to PRG"), "{text}");
+        assert!(text.contains("Step 10, asks about REM"), "{text}");
+        assert!(text.contains("Compile a file and exit"), "{text}");
     }
 
     #[test]

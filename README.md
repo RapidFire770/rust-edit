@@ -130,6 +130,7 @@ The menu bar is **File**, **Edit**, **Tools**, and **Settings**. Alt+F, Alt+E, A
 - **Tools → Format Document** formats the current file. The status bar names the formatter that ran (`rustfmt`, `black`, `prettier`, `clang-format`, `gofmt`, `zig`, `perltidy`, `stylua`, `xmllint`, or editor preferences). PHP, Ruby, SQL, INI, TOML, shell, and the other languages without one of those tools use the editor-preferences cleanup. When an external formatter runs and fails, the file is left as it was and a message explains why.
 - **Tools → Word Count** (Alt+W) reports words, characters, and lines for the file. A selection adds the same word and character counts for that span.
 - **Tools → Function List** and **Tools → Variables List** open a panel of names in the current file. There is no shortcut to open one. Enter or a click jumps to the name. Esc leaves the panel open and returns to the editor. Alt+Left and Alt+Right focus the open list on that side. The header of that list uses the accent background while it has the keyboard. `x` or `[x]` closes it. Left and Right move the focused list to that side. With that panel focused, `[` narrows it and `]` widens it by one column. Drag the vertical bar on its inner edge to resize it with the mouse. The two lists stay open together only on opposite sides. Rust, Python, Go, JavaScript, TypeScript, Java, C#, C, and C++ are scanned. Another kind of file says it has no symbol list.
+- When the active file is `.bas`, Tools shows **Renumber Lines** and **Compile to PRG**. Renumber asks for a step, filled in as 10. Compile asks for a path, a step filled in as 10, and whether to strip `REM`. The source stays as it is. `rust-edit --bas2prg file.bas` compiles with step 10 and keeps comments. `--step` and `--strip-rem` change that. `-o` sets the output path.
 - **Settings → Configure** sets tab size, word wrap, line numbers, syntax highlighting, spellcheck, and whether unmodified files reload on their own.
 - **Tools → Toggle Spellcheck** is the same switch. While it is on, misspelled words keep their syntax color and gain a red underline, and a word you are still typing is underlined after a brief pause or as soon as you leave it. In code, that mark is limited to comments and strings. Markdown, plain text, and reStructuredText check the writing and skip fenced code. Put the cursor on a marked word and press F7, or choose **Tools → Spelling (F7)**. Pick a suggestion with the keyboard or a click. **Add word** saves it in `dictionary.txt` next to `config.toml`. **Tools → Dictionary** lists those words. **Add** and **Edit** open a text box on top of the list. Delete, Backspace, or `[x]` removes a word. **Ignore** hides that spelling until you quit. Spellcheck uses the SCOWL American English word list.
 - **Settings → Themes** applies a built-in theme or edits a custom one. The editor redraws with the new colors immediately.
@@ -145,29 +146,29 @@ When another program writes a file you have open, rust-edit offers **Reload**, *
 
 F1 lists every shortcut. These are the ones you need on the first day.
 
-| Action                              | Key                                     |
-|-------------------------------------|-----------------------------------------|
-| New tab                             | Ctrl+N                                  |
-| Open                                | Ctrl+O                                  |
-| Save                                | Ctrl+S                                  |
-| Save As                             | Ctrl+Alt+S                              |
-| Close tab                           | Ctrl+W                                  |
-| Quit                                | Ctrl+Q                                  |
-| Undo / redo                         | Ctrl+Z / Ctrl+Y                         |
-| Cut / copy / paste                  | Ctrl+X / Ctrl+C / Ctrl+V                |
+| Action                              | Key                                           |
+|-------------------------------------|-----------------------------------------------|
+| New tab                             | Ctrl+N                                        |
+| Open                                | Ctrl+O                                        |
+| Save                                | Ctrl+S                                        |
+| Save As                             | Ctrl+Alt+S                                    |
+| Close tab                           | Ctrl+W                                        |
+| Quit                                | Ctrl+Q                                        |
+| Undo / redo                         | Ctrl+Z / Ctrl+Y                               |
+| Cut / copy / paste                  | Ctrl+X / Ctrl+C / Ctrl+V                      |
 | Select all                          | Ctrl+A (while Find and Go to Line are closed) |
-| Clear the selection                 | Esc                                     |
-| Find                                | Ctrl+F, then Tab to move between fields |
-| Go to line                          | Ctrl+G                                  |
-| Help                                | F1                                      |
-| Word count                          | Alt+W                                   |
-| Word wrap                           | Alt+Z                                   |
-| Spelling suggestions                | F7                                      |
-| Toggle comment                      | Ctrl+/                                  |
-| Switch to tab 1–9                   | Alt+1 … Alt+9                           |
-| Open File / Edit / Tools / Settings | Alt+F / Alt+E / Alt+T / Alt+S           |
-| Focus left / right symbol list      | Alt+Left / Alt+Right                    |
-| Narrow / widen focused panel        | `[` / `]`                               |
+| Clear the selection                 | Esc                                           |
+| Find                                | Ctrl+F, then Tab to move between fields       |
+| Go to line                          | Ctrl+G                                        |
+| Help                                | F1                                            |
+| Word count                          | Alt+W                                         |
+| Word wrap                           | Alt+Z                                         |
+| Spelling suggestions                | F7                                            |
+| Toggle comment                      | Ctrl+/                                        |
+| Switch to tab 1–9                   | Alt+1 … Alt+9                                 |
+| Open File / Edit / Tools / Settings | Alt+F / Alt+E / Alt+T / Alt+S                 |
+| Focus left / right symbol list      | Alt+Left / Alt+Right                          |
+| Narrow / widen focused panel        | `[` / `]`                                     |
 
 Ctrl+/ comments or uncomments the current line, or the selected lines.
 
@@ -197,15 +198,15 @@ Popup buttons accept a click, including save confirmations, the file browser, Co
 
 rust-edit starts from these defaults. Changing a setting, or opening a file, writes `~/.config/rust-edit/config.toml`. When `XDG_CONFIG_HOME` is set, that file is `$XDG_CONFIG_HOME/rust-edit/config.toml`.
 
-| Setting         | Default               | In the file            |
-|-----------------|-----------------------|------------------------|
-| Tab size        | 4 spaces, from 1 to 8 | `tab_size`             |
-| Word wrap       | Off                   | `word_wrap`            |
-| Line numbers    | On                    | `show_line_numbers`    |
-| Auto-reload all | Off                   | `auto_reload_all`      |
-| Spellcheck      | Off                   | `spellcheck`           |
+| Setting             | Default               | In the file            |
+|---------------------|-----------------------|------------------------|
+| Tab size            | 4 spaces, from 1 to 8 | `tab_size`             |
+| Word wrap           | Off                   | `word_wrap`            |
+| Line numbers        | On                    | `show_line_numbers`    |
+| Auto-reload all     | Off                   | `auto_reload_all`      |
+| Spellcheck          | Off                   | `spellcheck`           |
 | Syntax highlighting | On                    | `syntax_highlighting`  |
-| Theme           | Dark Red              | `theme` = `"dark-red"` |
+| Theme               | Dark Red              | `theme` = `"dark-red"` |
 
 Theme names in that file are `dark-red`, `light`, `high-contrast`, `solarized`, `monochrome`, and `terminal-green`, plus the name of any theme you create. The editor also keeps up to 10 recent file paths in the same file. Uninstall leaves this directory alone.
 
@@ -307,7 +308,7 @@ To build that binary on a workstation, Zig has to be on `PATH`. Syntax highlight
 cargo build --release --target aarch64-unknown-linux-musl
 ```
 
-Copy `target/aarch64-unknown-linux-musl/release/rust-edit` to `~/.local/bin/rust-edit` on the cartridge. F1 through F8 do not reach the program. Help is Ctrl+G. The menus are Ctrl+P.
+Copy `target/aarch64-unknown-linux-musl/release/rust-edit` to `~/.local/bin/rust-edit` on the cartridge. F1 through F8 do not reach the program. Help is Ctrl+G. Up and Down scroll it. Ctrl+T and Ctrl+D page it. The menus are Ctrl+P.
 
 ## Contributing
 

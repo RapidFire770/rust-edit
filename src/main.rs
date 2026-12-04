@@ -2066,6 +2066,9 @@ fn active_wrap_layout(app: &mut App) -> Option<crate::wrap::WrapLayout> {
     let tab = app.config.tab_size;
     let buf = app.active_buffer_mut();
     buf.tab_size = tab;
+    // `ensure_wrap_layout` returns immediately while this flag is off. The
+    // frame loop sets it; a direct page chord has to as well.
+    buf.word_wrap = true;
     buf.ensure_wrap_layout();
     buf.cached_wrap().cloned()
 }
@@ -2121,6 +2124,12 @@ fn idun_ctrl(app: &mut App, code: KeyCode) -> bool {
         }
         Chord::LineStart => app.active_buffer_mut().move_home(false),
         Chord::LineEnd => app.active_buffer_mut().move_end(false),
+        Chord::PageUp | Chord::PageDown if app.popup_focus() == Some(PopupFocus::Help) => {
+            let vis = popups::help::help_body_area(popups::help::help_rect(term_area(), true), true)
+                .height as i32;
+            let delta = if ch == Chord::PageUp { -vis } else { vis };
+            apply_help_scroll(app, delta);
+        }
         Chord::PageUp => editor_page(app, false, false),
         Chord::PageDown => editor_page(app, true, false),
         Chord::Redraw => app.redraw_all = true,
@@ -7630,6 +7639,21 @@ mod idun_app_tests {
         assert!(idun_ctrl(&mut app, KeyCode::Char('l')));
         assert!(app.redraw_all);
         assert!(!idun_ctrl(&mut app, KeyCode::Char('q')));
+    }
+
+    #[test]
+    fn idun_ctrl_t_pages_help_and_leaves_the_caret() {
+        let mut app = App::new(&[], true);
+        app.buffers[0].rope = ropey::Rope::from_str(&"line\n".repeat(40));
+        app.show_help = true;
+        assert!(idun_ctrl(&mut app, KeyCode::Char('d')));
+        assert_eq!(app.help_content_scroll.0, 3);
+        assert_eq!(app.active_buffer().cursor, 0);
+        app.show_help = false;
+        app.help_content_scroll = (0, 0);
+        assert!(idun_ctrl(&mut app, KeyCode::Char('d')));
+        assert_eq!(app.help_content_scroll.0, 0);
+        assert!(app.active_buffer().cursor > 0);
     }
 
     #[test]
