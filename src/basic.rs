@@ -578,6 +578,13 @@ fn path_key(path: &Path) -> PathBuf {
     for component in path.components() {
         match component {
             Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir) | Some(Component::Prefix(_)) => {}
+                _ => out.push(".."),
+            },
             other => out.push(other.as_os_str()),
         }
     }
@@ -1737,6 +1744,29 @@ mod tests {
             }
         };
         let err = compile("#include \"loop.bas\"\n", "loop.bas", &cycle, 10, false).unwrap_err();
+        assert!(err.to_string().contains("include cycle"), "{err}");
+
+        let depth = std::cell::Cell::new(0u32);
+        let parent = |path: &Path| -> Result<String, String> {
+            let n = depth.get();
+            depth.set(n + 1);
+            if n > 4 {
+                return Err("still recursing".into());
+            }
+            if path.ends_with("util.bas") {
+                Ok("#include \"../main.bas\"\n".into())
+            } else {
+                Ok("#include \"lib/util.bas\"\n".into())
+            }
+        };
+        let err = compile(
+            "#include \"lib/util.bas\"\n",
+            "main.bas",
+            &parent,
+            10,
+            false,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("include cycle"), "{err}");
     }
 

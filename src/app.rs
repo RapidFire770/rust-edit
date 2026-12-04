@@ -3493,6 +3493,7 @@ impl App {
         match crate::basic::renumber(&source, step) {
             Ok(text) => {
                 self.active_buffer_mut().replace_document(&text);
+                self.update_find_matches();
                 self.format_status = Some("Renumbered".to_string());
                 self.close_basic_tool();
             }
@@ -7691,6 +7692,27 @@ mod tests {
         assert!(app.active_buffer().is_modified);
         app.undo();
         assert_eq!(app.active_buffer().text(), "10 PRINT\n20 GOTO 10\n");
+    }
+
+    #[test]
+    fn renumber_refreshes_an_open_find() {
+        let mut app = App::new(&[], false);
+        app.buffers[0].rope = ropey::Rope::from_str("10 GOTO 100\n100 END\n");
+        app.buffers[0].language = crate::buffer::Language::Basic;
+        let mut find = crate::ui::find::FindState::new();
+        find.query = "100".into();
+        find.focus = crate::ui::find::FindFocus::Command;
+        app.find_state = Some(find);
+        app.update_find_matches();
+        assert!(!app.find_state.as_ref().unwrap().matches.is_empty());
+        app.open_basic_tool(crate::ui::popups::basic_tool::BasicToolKind::Renumber);
+        app.basic_tool_submit();
+        app.find_next();
+        let text = app.active_buffer().text();
+        assert_eq!(text, "10 GOTO 20\n20 END\n");
+        let find = app.find_state.as_ref().unwrap();
+        assert!(find.matches.is_empty(), "{:?}", find.matches);
+        assert!(app.active_buffer().cursor <= app.active_buffer().rope.len_bytes());
     }
 
     #[test]
