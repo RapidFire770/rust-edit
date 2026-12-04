@@ -79,7 +79,7 @@ An operand whose integer value is in the old-to-new map is replaced with the new
 
 The line's own number is the integer at the start, after whitespace. Only those digits change. `10PRINT` becomes `20PRINT`. `  10 PRINT` keeps the two spaces.
 
-Lines split on `\n`. A trailing `\r` on a line is dropped. The result uses `\n`, and it ends with `\n` when the source did.
+Lines split on LF, CR, or CRLF. A Commodore or VS64 source is CR-only, and each CR is its own line. The result uses `\n`, and it ends with `\n` when the source ended with a line break.
 
 On success `Buffer::replace_document` installs the new text. That is one undo, the modified flag, a generation bump, and the caret kept on the same visual line and column. The status notice is `Renumbered` even when the text was already in that shape and `replace_document` does nothing.
 

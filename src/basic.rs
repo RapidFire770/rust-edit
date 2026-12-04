@@ -339,9 +339,8 @@ struct Compiler<'a> {
 
 impl<'a> Compiler<'a> {
     fn ingest(&mut self, source: &str, current: &Path, file: &str) -> Result<(), BasicError> {
-        for (idx, raw) in source.split('\n').enumerate() {
+        for (idx, raw) in source_lines(source).into_iter().enumerate() {
             let src_line = idx + 1;
-            let raw = raw.strip_suffix('\r').unwrap_or(raw);
             self.check_chars(raw, file, src_line)?;
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -554,6 +553,31 @@ impl<'a> Compiler<'a> {
             message: message.into(),
         }
     }
+}
+
+/// Commodore BASIC and VS64 sources end lines with CR. Unix sources use LF.
+fn source_lines(source: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let bytes = source.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' || bytes[i] == b'\r' {
+            lines.push(&source[start..i]);
+            if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < bytes.len() || lines.is_empty() {
+        lines.push(&source[start..]);
+    }
+    lines
 }
 
 fn include_candidates(spec: &str, current: &Path) -> Vec<PathBuf> {
@@ -1267,15 +1291,8 @@ pub fn renumber(source: &str, step: u32) -> Result<String, BasicError> {
     if step == 0 || step > 63999 {
         return Err(basic_error(None, "step must be 1 to 63999"));
     }
-    let keep_nl = source.ends_with('\n');
-    let mut parts: Vec<&str> = source.split('\n').collect();
-    if keep_nl {
-        parts.pop();
-    }
-    let lines: Vec<&str> = parts
-        .iter()
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect();
+    let keep_nl = source.ends_with('\n') || source.ends_with('\r');
+    let lines = source_lines(source);
 
     let mut heads = Vec::with_capacity(lines.len());
     let mut map: HashMap<u32, u32> = HashMap::new();
@@ -1768,6 +1785,18 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("include cycle"), "{err}");
+    }
+
+    #[test]
+    fn cr_only_source_is_separate_lines() {
+        let read = |_: &Path| Err("no".into());
+        let bytes = compile("10 PRINT \"HI\"\r20 END\r", "t.bas", &read, 10, false).unwrap();
+        let got: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(got, "01080c080a00992022484922001208140080000000");
+        assert_eq!(
+            renumber("10 PRINT\r20 GOTO 10\r", 5).unwrap(),
+            "5 PRINT\n10 GOTO 5\n"
+        );
     }
 
     #[test]
