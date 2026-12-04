@@ -57,11 +57,21 @@ enum Startup {
     },
     /// Print `rust-edit <version>` and exit.
     Version,
+    /// Compile one `.bas` file to a PRG and exit.
+    Bas2Prg {
+        input: String,
+        output: Option<String>,
+        step: u32,
+        strip_rem: bool,
+    },
+    /// `--bas2prg` was given without a usable input or option.
+    Bas2PrgUsage,
 }
 
 /// `--version` and `-V` print the version. `--` ends flag parsing so a file
-/// named `--version` can still be opened. Every other argument is a path,
-/// including names that start with `-`.
+/// named `--version` can still be opened. `--bas2prg` compiles one `.bas`
+/// file and exits. Every other argument is a path, including names that
+/// start with `-`.
 fn startup_from_args<I>(args: I) -> Startup
 where
     I: IntoIterator,
@@ -70,7 +80,12 @@ where
     let mut files = Vec::new();
     let mut literal = false;
     let mut idun = None;
-    for arg in args {
+    let mut bas2prg = false;
+    let mut output = None;
+    let mut step = None;
+    let mut strip_rem = false;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
         let arg = arg.as_ref();
         if literal {
             files.push(arg.to_string());
@@ -79,18 +94,96 @@ where
         match arg {
             "--" => literal = true,
             "--version" | "-V" => return Startup::Version,
+            "--bas2prg" => bas2prg = true,
+            "--idun" | "--no-idun" if bas2prg => return Startup::Bas2PrgUsage,
             "--idun" => idun = Some(true),
             "--no-idun" => idun = Some(false),
+            "-o" | "--output" if bas2prg => match args.next() {
+                Some(path) => output = Some(path.as_ref().to_string()),
+                None => return Startup::Bas2PrgUsage,
+            },
+            "--step" if bas2prg => {
+                let Some(raw) = args.next() else {
+                    return Startup::Bas2PrgUsage;
+                };
+                let raw = raw.as_ref();
+                if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Startup::Bas2PrgUsage;
+                }
+                // A digit string past u32::MAX is still past 63999. compile
+                // reports that range; it is not a usage error.
+                step = Some(raw.parse::<u32>().unwrap_or(u32::MAX));
+            }
+            "--strip-rem" if bas2prg => strip_rem = true,
             other => files.push(other.to_string()),
         }
     }
-    Startup::Run { files, idun }
+    if !bas2prg {
+        return Startup::Run { files, idun };
+    }
+    if idun.is_some() || files.len() != 1 {
+        return Startup::Bas2PrgUsage;
+    }
+    Startup::Bas2Prg {
+        input: files.remove(0),
+        output,
+        step: step.unwrap_or(10),
+        strip_rem,
+    }
 }
 
 fn main() -> Result<()> {
-    let Startup::Run { files, idun: flag } = startup_from_args(std::env::args().skip(1)) else {
-        println!("rust-edit {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+    let (files, flag) = match startup_from_args(std::env::args().skip(1)) {
+        Startup::Version => {
+            println!("rust-edit {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Startup::Bas2PrgUsage => {
+            eprintln!("rust-edit --bas2prg [-o output.prg] [--step N] [--strip-rem] file.bas");
+            std::process::exit(2);
+        }
+        Startup::Bas2Prg {
+            input,
+            output,
+            step,
+            strip_rem,
+        } => {
+            let text = match std::fs::read_to_string(&input) {
+                Ok(text) => text,
+                Err(err) => {
+                    eprintln!("{input}: {err}");
+                    std::process::exit(1);
+                }
+            };
+            let read = |path: &std::path::Path| {
+                std::fs::read_to_string(path).map_err(|err| err.to_string())
+            };
+            let bytes = match basic::compile(&text, &input, &read, step, strip_rem) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(1);
+                }
+            };
+            let out = output
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| basic::prg_path(std::path::Path::new(&input)));
+            if let Some(parent) = out.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Err(err) = std::fs::create_dir_all(parent) {
+                        eprintln!("{}: {err}", out.display());
+                        std::process::exit(1);
+                    }
+                }
+            }
+            if let Err(err) = std::fs::write(&out, bytes) {
+                eprintln!("{}: {err}", out.display());
+                std::process::exit(1);
+            }
+            println!("wrote {}", out.display());
+            return Ok(());
+        }
+        Startup::Run { files, idun } => (files, idun),
     };
     let preview = crate::config::Config::load();
     let idun_on = idun::active(
@@ -7070,6 +7163,86 @@ mod startup_tests {
     fn version_flags_are_not_filenames() {
         assert_eq!(startup_from_args(["--version"]), Startup::Version);
         assert_eq!(startup_from_args(["-V"]), Startup::Version);
+    }
+
+    #[test]
+    fn bas2prg_parses_an_input_and_an_output() {
+        assert_eq!(
+            startup_from_args(["--bas2prg", "a.bas"]),
+            Startup::Bas2Prg {
+                input: "a.bas".into(),
+                output: None,
+                step: 10,
+                strip_rem: false,
+            }
+        );
+        assert_eq!(
+            startup_from_args([
+                "--bas2prg",
+                "-o",
+                "b.prg",
+                "--step",
+                "5",
+                "--strip-rem",
+                "a.bas"
+            ]),
+            Startup::Bas2Prg {
+                input: "a.bas".into(),
+                output: Some("b.prg".into()),
+                step: 5,
+                strip_rem: true,
+            }
+        );
+        assert_eq!(
+            startup_from_args(["src/main.bas", "--bas2prg"]),
+            Startup::Bas2Prg {
+                input: "src/main.bas".into(),
+                output: None,
+                step: 10,
+                strip_rem: false,
+            }
+        );
+        assert!(matches!(
+            startup_from_args(["--bas2prg", "--step", "100000000000", "a.bas"]),
+            Startup::Bas2Prg {
+                ref input,
+                output: None,
+                step,
+                strip_rem: false,
+            } if input == "a.bas" && step > 63999
+        ));
+    }
+
+    #[test]
+    fn version_still_wins_and_a_double_dash_keeps_the_name() {
+        assert_eq!(
+            startup_from_args(["--bas2prg", "a.bas", "--version"]),
+            Startup::Version
+        );
+        assert_eq!(
+            startup_from_args(["--", "--bas2prg"]),
+            Startup::Run {
+                files: vec!["--bas2prg".into()],
+                idun: None,
+            }
+        );
+        assert_eq!(startup_from_args(["--bas2prg"]), Startup::Bas2PrgUsage);
+        assert_eq!(
+            startup_from_args(["--bas2prg", "a.bas", "b.bas"]),
+            Startup::Bas2PrgUsage
+        );
+        assert_eq!(
+            startup_from_args(["--bas2prg", "--idun", "a.bas"]),
+            Startup::Bas2PrgUsage
+        );
+        assert_eq!(
+            startup_from_args(["--bas2prg", "-o"]),
+            Startup::Bas2PrgUsage
+        );
+        assert_eq!(
+            startup_from_args(["--bas2prg", "--step", "a.bas"]),
+            Startup::Bas2PrgUsage
+        );
     }
 
     #[test]
