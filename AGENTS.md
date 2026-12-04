@@ -2,8 +2,8 @@
 
 **Project:** Rust-Edit — Feature-rich terminal text & code editor (TUI)  
 **Primary Framework:** Ratatui v0.30+  
-**Status:** v0.1.1 released - v0.1.2 in development
-**Last Updated:** December 1, 2026
+**Status:** v0.1.4 released - v0.1.5 in development
+**Last Updated:** December 3, 2026
 
 This file defines how coding agents (Grok Build, Cursor, Claude, human contributors, etc.) should work on the project. It exists to keep changes consistent, high-quality, and aligned with the terminal-first philosophy.
 
