@@ -42,6 +42,8 @@ It keeps the habits of a desktop editor inside the terminal: several files open 
 - **Jump to a function or a variable.** Tools → Function List and Tools → Variables List open a panel beside the file. Enter or a click moves the cursor to that name.
 - **Color for many languages and config files.** Rust, Python, Go, Java, C, C++, C#, JavaScript, TypeScript, HTML, CSS, JSON, JSONC, TOML, YAML, INI, XML, and shell are among them. Help lists every extension. Other files stay plain text.
 
+![Rust-Edit Screenshot](screenshot-rust-edit.png)
+
 ## Quick Start
 
 Download the latest `rust-edit-x.x.x-x86_64-unknown-linux-gnu.tar.gz` from [Releases][releases-url], then:
