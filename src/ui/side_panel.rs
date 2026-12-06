@@ -338,7 +338,9 @@ pub fn panel_geom(outer: Rect, side: Side, idun: bool) -> PanelGeom {
     };
     let content = Rect::new(content_x, outer.y, inner_w, outer.height);
     let header_h = u16::from(outer.height > 0 && inner_w > 0);
-    let header = Rect::new(content.x, content.y, content.width, header_h);
+    // The desktop header also spans the scrollbar column, which starts on the list row.
+    let header_w = inner_w + u16::from(!idun && header_h > 0);
+    let header = Rect::new(content.x, content.y, header_w, header_h);
     let list_h = outer.height.saturating_sub(header_h);
     let list = Rect::new(
         content.x,
@@ -848,16 +850,18 @@ mod tests {
         assert_eq!(geom.separator_x, 23);
         assert!(geom.frame_x.is_none());
         assert_eq!(geom.content, Rect::new(0, 1, 22, 8));
-        assert_eq!(geom.header, Rect::new(0, 1, 22, 1));
+        assert_eq!(geom.header, Rect::new(0, 1, 23, 1));
         assert_eq!(geom.list, Rect::new(0, 2, 22, 7));
         assert_eq!(geom.scrollbar, Rect::new(22, 2, 1, 7));
-        assert_eq!(geom.move_button, (16, 19));
-        assert_eq!(geom.close_button, (19, 22));
-        let label = header_label("Functions", Side::Left, 22, true);
-        assert_eq!(label.chars().count(), 22);
+        assert_eq!(geom.move_button, (17, 20));
+        assert_eq!(geom.close_button, (20, 23));
+        let label = header_label("Functions", Side::Left, 23, true);
+        assert_eq!(label.chars().count(), 23);
         assert!(label.ends_with("[>][x]"), "{label}");
         assert!(label.starts_with("Functions"), "{label}");
         assert_eq!(hit_test(geom, 23, 2), PanelHit::Resize);
+        assert_eq!(hit_test(geom, 22, 1), PanelHit::Close);
+        assert_eq!(hit_test(geom, 23, 1), PanelHit::Resize);
     }
 
     #[test]
@@ -867,14 +871,17 @@ mod tests {
         assert_eq!(geom.separator_x, 56);
         assert!(geom.frame_x.is_none());
         assert_eq!(geom.content, Rect::new(57, 1, 22, 8));
+        assert_eq!(geom.header, Rect::new(57, 1, 23, 1));
         assert_eq!(geom.scrollbar, Rect::new(79, 2, 1, 7));
-        assert_eq!(geom.move_button, (73, 76));
-        assert_eq!(geom.close_button, (76, 79));
-        let label = header_label("Variables", Side::Right, 22, true);
+        assert_eq!(geom.move_button, (74, 77));
+        assert_eq!(geom.close_button, (77, 80));
+        let label = header_label("Variables", Side::Right, 23, true);
         assert!(label.ends_with("[<][x]"), "{label}");
         assert_eq!(hit_test(geom, 56, 2), PanelHit::Resize);
         assert_eq!(hit_test(geom, 74, 1), PanelHit::Move);
-        assert_eq!(hit_test(geom, 76, 1), PanelHit::Close);
+        assert_eq!(hit_test(geom, 76, 1), PanelHit::Move);
+        assert_eq!(hit_test(geom, 77, 1), PanelHit::Close);
+        assert_eq!(hit_test(geom, 79, 1), PanelHit::Close);
         assert_eq!(hit_test(geom, 57, 1), PanelHit::Header);
         assert_eq!(hit_test(geom, 57, 3), PanelHit::Row(1));
         assert_eq!(hit_test(geom, 79, 4), PanelHit::Scrollbar);
