@@ -1,8 +1,6 @@
 // Spelling suggestion popup. State lives on `App`; this module paints and
 // exposes the geometry the mouse handler hit-tests.
 
-#![allow(dead_code)]
-
 use std::ops::Range;
 
 use ratatui::layout::Rect;

@@ -1,8 +1,6 @@
 // Top-level App state, event loop, high-level commands
 // See Design Spec §6 data model sketch and AGENTS.md recommended structure.
 
-#![allow(dead_code)]
-
 use crate::buffer::Buffer;
 use crate::config::Config;
 use crate::config::IdunColors;
@@ -96,6 +94,8 @@ pub struct App {
     pub show_confirm: bool,
     pub confirm_message: String,
     pub confirm_action: Option<String>, // "close_tab", "close_tab_index", "quit" etc
+    /// Set by "Replace existing file?" Yes, read once by the next Save As write.
+    pub save_replace_confirmed: bool,
     /// Tab index pending an unsaved-changes confirm from a `close_tab` call.
     pub confirm_index: Option<usize>,
     pub show_file_dialog: bool,
@@ -226,6 +226,11 @@ pub struct App {
     /// Parse-state checkpoint cache for the active buffer. `refresh_highlight_cache`
     /// ensures an overscanned window; the editor reads spans via `line_spans`.
     pub highlight_cache: crate::highlight_cache::HighlightCache,
+    /// Buffer id `highlight_cache` belongs to.
+    highlight_owner: Option<u64>,
+    /// Caches of the other open tabs, by buffer id. Switching back to a long
+    /// file then resumes from its checkpoints instead of parsing from line 0.
+    parked_highlights: std::collections::HashMap<u64, crate::highlight_cache::HighlightCache>,
     /// Lazily built English dictionary. `None` until spellcheck is used.
     pub spell_engine: Option<crate::spellcheck::SpellEngine>,
     /// Misspelling ranges for the highlight window of the active buffer.
@@ -317,13 +322,24 @@ fn write_prg(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             std::fs::create_dir_all(parent)?;
         }
     }
-    let mut file = std::fs::File::create(path)?;
-    std::io::Write::write_all(&mut file, bytes)
+    crate::fs_access::write_synced(path, bytes)
 }
 
 impl App {
+    #[cfg(test)]
     pub fn new(initial_files: &[String], idun: bool) -> Self {
-        let mut config = Config::load();
+        let (config, notice) = Config::load();
+        Self::with_config(initial_files, idun, config, notice)
+    }
+
+    /// `main` loads the config once, to pick the layout, and hands it here.
+    /// `config_notice` is shown in the startup notice popup.
+    pub fn with_config(
+        initial_files: &[String],
+        idun: bool,
+        mut config: Config,
+        config_notice: Option<String>,
+    ) -> Self {
         let idun_palette = config.idun_colors.palette();
         let mut theme = crate::themes::ThemeRegistry::load()
             .by_name(&config.theme)
@@ -341,8 +357,12 @@ impl App {
         highlighter.palette = idun_palette;
 
         let mut buffers = Vec::new();
-        let mut notices: Vec<String> = Vec::new();
-        let mut notice_title = "Word Count";
+        let mut notices: Vec<String> = config_notice.into_iter().collect();
+        let mut notice_title = if notices.is_empty() {
+            "Word Count"
+        } else {
+            "Settings"
+        };
         if initial_files.is_empty() {
             buffers.push(Buffer::placeholder());
         } else {
@@ -428,6 +448,7 @@ impl App {
             show_confirm: false,
             confirm_message: String::new(),
             confirm_action: None,
+            save_replace_confirmed: false,
             confirm_index: None,
             show_file_dialog: false,
             file_dialog_is_save: false,
@@ -491,6 +512,8 @@ impl App {
             frame_width: std::cell::Cell::new(0),
             frame_height: std::cell::Cell::new(0),
             highlight_cache: crate::highlight_cache::HighlightCache::new(),
+            highlight_owner: None,
+            parked_highlights: std::collections::HashMap::new(),
             spell_engine: None,
             spell_cache: crate::spellcheck::SpellCache::default(),
             spell_hold: None,
@@ -1588,6 +1611,17 @@ impl App {
             return;
         }
         self.highlighter.palette = self.idun_palette;
+        let id = self.active_buffer().id;
+        if self.highlight_owner != Some(id) {
+            let cache = self.parked_highlights.remove(&id).unwrap_or_default();
+            let previous = std::mem::replace(&mut self.highlight_cache, cache);
+            if let Some(owner) = self.highlight_owner {
+                if self.buffers.iter().any(|buf| buf.id == owner) {
+                    self.parked_highlights.insert(owner, previous);
+                }
+            }
+            self.highlight_owner = Some(id);
+        }
         let App {
             highlighter,
             highlight_cache,
@@ -1674,7 +1708,8 @@ impl App {
             self.ensure_active_tab_visible();
             return;
         }
-        self.buffers.remove(index);
+        let removed = self.buffers.remove(index);
+        self.parked_highlights.remove(&removed.id);
         self.remap_reload_queue_after_remove(index);
         if self.active == index {
             if self.active >= self.buffers.len() {
@@ -1773,7 +1808,9 @@ impl App {
             self.show_file_dialog(true);
             return Ok(());
         };
-        if let Err(e) = std::fs::write(&path, self.active_buffer().text()) {
+        if let Err(e) =
+            crate::fs_access::write_synced(&path, self.active_buffer().text().as_bytes())
+        {
             if e.kind() == std::io::ErrorKind::PermissionDenied {
                 self.active_buffer_mut().read_only = true;
             }
@@ -1782,7 +1819,7 @@ impl App {
             return Err(message);
         }
         let buf = self.active_buffer_mut();
-        buf.is_modified = false;
+        buf.mark_saved();
         buf.read_only = false;
         buf.disk_stamp = crate::file_watch::FileStamp::of(&path);
         buf.disk_gone_notified = false;
@@ -1929,11 +1966,8 @@ impl App {
             buf.clear_selection();
             buf.word_wrap = wrap;
             if wrap {
-                buf.ensure_wrap_layout();
                 let vis = buf.visible_lines.max(1);
-                if let Some(layout) = buf.cached_wrap().cloned() {
-                    buf.ensure_cursor_visible_wrapped(&layout, vis);
-                }
+                buf.with_wrap_layout(|buf, layout| buf.ensure_cursor_visible_wrapped(layout, vis));
             } else {
                 let vis = buf.visible_lines.max(1);
                 buf.ensure_cursor_visible(vis);
@@ -2210,29 +2244,24 @@ impl App {
         let path = buf.path.clone();
 
         let new_text = if fs.use_regex {
-            if let Ok(re) = regex::Regex::new(&fs.query) {
-                re.replace_all(&text, fs.replace.as_str()).to_string()
-            } else {
-                text.clone()
+            match find_regex(&fs.query, fs.case_sensitive, true) {
+                Some(re) => re.replace_all(&text, fs.replace.as_str()).into_owned(),
+                None => text.clone(),
             }
         } else {
-            // Use precomputed matches (respecting case/whole_word) and replace backwards
-            let mut matches = fs.matches.clone();
-            if matches.is_empty() {
-                matches =
-                    find_matches_in_text(&text, &fs.query, fs.case_sensitive, false, fs.whole_word);
+            // Byte ranges, so slice the string. Ropey's remove/insert take
+            // char indices and would land after any non-ASCII text.
+            let matches =
+                find_matches_in_text(&text, &fs.query, fs.case_sensitive, false, fs.whole_word);
+            let mut out = String::with_capacity(text.len());
+            let mut last = 0;
+            for r in matches {
+                out.push_str(&text[last..r.start]);
+                out.push_str(&fs.replace);
+                last = r.end;
             }
-            let repl = fs.replace.clone();
-            let mut rope = ropey::Rope::from_str(&text);
-            for r in matches.iter().rev() {
-                let p = r.start;
-                let e = r.end;
-                if e <= rope.len_bytes() && e > p {
-                    rope.remove(p..e);
-                    rope.insert(p, &repl);
-                }
-            }
-            rope.to_string()
+            out.push_str(&text[last..]);
+            out
         };
 
         if new_text != text {
@@ -2478,31 +2507,30 @@ impl App {
     /// `delta` is +1/-1 for steppers (tab size) or ignored for toggles.
     /// For toggles the value is flipped regardless of `delta`.
     pub fn configure_adjust(&mut self, row: usize, delta: i32) {
+        use crate::ui::popups::configure::{
+            ROW_AUTO_RELOAD, ROW_LINE_NUMBERS, ROW_SPELLCHECK, ROW_SYNTAX, ROW_TAB_SIZE,
+            ROW_WORD_WRAP,
+        };
         match row {
-            0 => {
+            ROW_TAB_SIZE => {
                 // Tab size stepper (clamped 1..=8 by Config).
                 let new = (self.config.tab_size as i32 + delta).clamp(1, 8) as u8;
                 self.config.set_tab_size(new);
             }
-            1 => {
-                // Word wrap toggle.
-                let on = !self.config.word_wrap;
-                self.toggle_word_wrap(); // handles viewport re-sync
-                let _ = on;
-            }
-            2 => {
+            ROW_WORD_WRAP => self.toggle_word_wrap(), // handles viewport re-sync
+            ROW_LINE_NUMBERS => {
                 self.config
                     .set_show_line_numbers(!self.config.show_line_numbers);
             }
-            3 => {
+            ROW_AUTO_RELOAD => {
                 let on = !self.config.auto_reload_all;
                 self.config.set_auto_reload_all(on);
                 if on {
                     let _ = self.check_external_changes();
                 }
             }
-            4 => self.toggle_spellcheck(),
-            crate::ui::popups::configure::ROW_SYNTAX => self.toggle_syntax_highlighting(),
+            ROW_SPELLCHECK => self.toggle_spellcheck(),
+            ROW_SYNTAX => self.toggle_syntax_highlighting(),
             _ => {}
         }
     }
@@ -3297,7 +3325,7 @@ impl App {
     /// Toggle the focused Configure row (bools flip; tab size steps up by one).
     pub fn configure_toggle(&mut self, row: usize) {
         match row {
-            0 => self.configure_adjust(0, 1),
+            crate::ui::popups::configure::ROW_TAB_SIZE => self.configure_adjust(row, 1),
             _ => self.configure_adjust(row, 0),
         }
     }
@@ -3574,6 +3602,10 @@ impl App {
                     "quit" => {
                         // handled in main event loop
                     }
+                    "save_as_replace" => {
+                        self.save_replace_confirmed = true;
+                        self.close_file_dialog(0);
+                    }
                     _ => {}
                 }
             }
@@ -3771,7 +3803,6 @@ impl App {
             self.buffers[idx].read_only = read_only;
             self.active = idx;
             self.config.record_recent_file(path);
-            self.highlight_cache.invalidate();
             self.ensure_active_tab_visible();
             return Ok(OpenedFile {
                 read_only,
@@ -3789,7 +3820,6 @@ impl App {
             self.active = self.buffers.len() - 1;
         }
         self.config.record_recent_file(path);
-        self.highlight_cache.invalidate();
         self.ensure_active_tab_visible();
         Ok(OpenedFile {
             read_only,
@@ -3853,10 +3883,22 @@ impl App {
             self.file_dialog_message.clear();
             return;
         }
-        let path = PathBuf::from(&path_str);
+        let path = crate::fs_access::expand_home(&path_str);
         let mut loaded_read_only = false;
         if self.file_dialog_is_save {
-            if let Err(e) = std::fs::write(&path, self.active_buffer().text()) {
+            let replace_ok = std::mem::take(&mut self.save_replace_confirmed);
+            let own_file =
+                self.active_buffer().path.as_deref().is_some_and(|own| {
+                    Self::canonical_or_raw(own) == Self::canonical_or_raw(&path)
+                });
+            if path.is_file() && !own_file && !replace_ok {
+                let name = file_display_name(&path);
+                self.show_confirm_dialog(&format!("Replace existing {name}?"), "save_as_replace");
+                return;
+            }
+            if let Err(e) =
+                crate::fs_access::write_synced(&path, self.active_buffer().text().as_bytes())
+            {
                 self.file_dialog_message = if e.kind() == std::io::ErrorKind::PermissionDenied {
                     format!("Save error: {e}. You cannot write this path.")
                 } else {
@@ -3866,7 +3908,6 @@ impl App {
             }
             let buf = self.active_buffer_mut();
             buf.set_path(path.clone());
-            buf.is_modified = false;
             buf.read_only = false;
             buf.disk_stamp = crate::file_watch::FileStamp::of(&path);
             self.config.record_recent_file(&path);
@@ -4337,7 +4378,32 @@ impl App {
     }
 }
 
-/// Find matches supporting case, regex, whole word (Sprint 2 full).
+/// The find bar's query as a regex. Plain mode escapes the text. The case
+/// toggle applies to both modes, so Find and Replace All see the same matches.
+fn find_regex(query: &str, case_sensitive: bool, use_regex: bool) -> Option<regex::Regex> {
+    if query.is_empty() {
+        return None;
+    }
+    let body = if use_regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let pattern = if case_sensitive {
+        body
+    } else {
+        format!("(?i){body}")
+    };
+    regex::Regex::new(&pattern).ok()
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// Byte ranges of each match. Whole word applies to a plain search only; a
+/// regex can say `\b` itself. `_` counts as part of a word, so whole-word
+/// `foo` skips `foo_bar`.
 fn find_matches_in_text(
     text: &str,
     query: &str,
@@ -4345,83 +4411,34 @@ fn find_matches_in_text(
     use_regex: bool,
     whole_word: bool,
 ) -> Vec<std::ops::Range<usize>> {
-    if query.is_empty() {
-        return vec![];
-    }
-    let mut matches = vec![];
-
-    if use_regex {
-        // Honor the case toggle in regex mode by prefixing the inline flag.
-        // (whole-word is intentionally ignored in regex mode — the user can
-        // write \b themselves; the toggle is documented as a plain-mode option.)
-        let pattern = if case_sensitive {
-            query.to_string()
-        } else {
-            format!("(?i){}", query)
-        };
-        if let Ok(re) = regex::Regex::new(&pattern) {
-            for m in re.find_iter(text) {
-                matches.push(m.start()..m.end());
-            }
-        }
-        return matches;
-    }
-
-    // Plain substring search. To return BYTE offsets that always map back to the
-    // original text (critical for selection/replace), search the original text
-    // and compare case manually when case-insensitive. Lowercasing the haystack
-    // separately can change byte lengths for non-ASCII and corrupt offsets.
-    let q_chars: Vec<char> = query.chars().collect();
-    let hay_chars: Vec<char> = text.chars().collect();
-    let n = hay_chars.len();
-    let qlen = q_chars.len();
-    if qlen == 0 || qlen > n {
-        return vec![];
-    }
-
-    let eq = |a: char, b: char| -> bool {
-        if case_sensitive {
-            a == b
-        } else {
-            a.to_lowercase().eq(b.to_lowercase())
-        }
+    let Some(re) = find_regex(query, case_sensitive, use_regex) else {
+        return Vec::new();
     };
-
-    // Walk by char index, recording byte offsets alongside.
-    // Precompute the byte offset at each char boundary once.
-    let mut byte_at: Vec<usize> = Vec::with_capacity(n + 1);
-    let mut b = 0usize;
-    for c in text.chars() {
-        byte_at.push(b);
-        b += c.len_utf8();
+    if !whole_word || use_regex {
+        return re
+            .find_iter(text)
+            .filter(|m| !m.is_empty())
+            .map(|m| m.range())
+            .collect();
     }
-    byte_at.push(b); // one-past-end byte offset
-
-    let mut i = 0usize;
-    while i + qlen <= n {
-        let mut ok = true;
-        for k in 0..qlen {
-            if !eq(hay_chars[i + k], q_chars[k]) {
-                ok = false;
-                break;
-            }
+    // A match rejected for touching a word can hide one that starts inside
+    // it (`a-a` in `xa-a-a`), so the search resumes one char later.
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(m) = re.find_at(text, at) {
+        if m.is_empty() {
+            break;
         }
-        if ok {
-            let m_start = byte_at[i];
-            let m_end = byte_at[i + qlen];
-            if whole_word {
-                let before_ok = i == 0 || !hay_chars[i - 1].is_alphanumeric();
-                let after_ok = (i + qlen >= n) || !hay_chars[i + qlen].is_alphanumeric();
-                if before_ok && after_ok {
-                    matches.push(m_start..m_end);
-                }
-            } else {
-                matches.push(m_start..m_end);
-            }
+        let before = text[..m.start()].chars().next_back();
+        let after = text[m.end()..].chars().next();
+        if before.is_some_and(is_word_char) || after.is_some_and(is_word_char) {
+            at = m.start() + text[m.start()..].chars().next().map_or(1, char::len_utf8);
+        } else {
+            found.push(m.range());
+            at = m.end();
         }
-        i += 1;
     }
-    matches
+    found
 }
 
 fn file_display_name(path: &Path) -> String {
@@ -4470,6 +4487,14 @@ mod tests {
         app.idun_palette = builtin;
         app.config.idun_colors = IdunColors::from_palette(builtin);
         app
+    }
+
+    #[test]
+    fn whole_word_finds_a_match_inside_a_rejected_one() {
+        assert_eq!(
+            find_matches_in_text("xa-a-a", "a-a", false, false, true),
+            vec![3..6]
+        );
     }
 
     #[test]
@@ -5333,6 +5358,51 @@ mod tests {
     }
 
     #[test]
+    fn whole_word_treats_underscore_as_part_of_the_word() {
+        let m = find_matches_in_text("foo_bar foo", "foo", true, false, true);
+        assert_eq!(m, vec![8..11]);
+    }
+
+    #[test]
+    fn replace_all_after_non_ascii_text_hits_the_match() {
+        let mut app = app_with_find("é foo foo\n", "foo", "bar");
+        app.replace_all();
+        assert_eq!(app.active_buffer().text(), "é bar bar\n");
+    }
+
+    #[test]
+    fn regex_replace_all_follows_the_case_toggle() {
+        let mut app = app_with_find("Cat cat\n", "c(a)t", "d${1}g");
+        if let Some(fs) = app.find_state.as_mut() {
+            fs.use_regex = true;
+            fs.case_sensitive = false;
+        }
+        app.update_find_matches();
+        assert_eq!(app.find_state.as_ref().unwrap().matches.len(), 2);
+        app.replace_all();
+        assert_eq!(app.active_buffer().text(), "dag dag\n");
+    }
+
+    #[test]
+    fn save_as_onto_another_file_asks_first() {
+        let dir = std::env::temp_dir().join(format!("rust-edit-replace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("other.txt");
+        fs::write(&target, "keep\n").unwrap();
+        let mut app = App::new(&[], false);
+        app.active_buffer_mut().insert("new");
+        app.show_file_dialog(true);
+        app.file_path_input = target.to_string_lossy().into_owned();
+        app.close_file_dialog(0);
+        assert!(app.show_confirm);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
+        app.close_confirm(true);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        assert!(!app.show_file_dialog);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn replace_current_empty_replace_is_noop() {
         // Regression: an empty Replace field used to delete the matched word.
         let mut app = app_with_find("Test Testing", "Test", "");
@@ -5433,12 +5503,10 @@ mod tests {
         let buf = app.active_buffer();
         let vis = buf.visible_lines.max(1);
         let width = buf.visible_width.max(1);
-        let (start, count) = crate::wrap::visible_logical_window(
-            &buf.rope,
+        let (start, count) = crate::wrap::logical_window(
+            &crate::wrap::compute_layout(&buf.rope, 0, buf.rope.len_lines(), width, buf.tab_size),
             buf.scroll_offset.0,
             vis,
-            width,
-            buf.tab_size,
         );
         let layout =
             crate::wrap::compute_layout(&buf.rope, 0, buf.line_count(), width, buf.tab_size);
@@ -5814,15 +5882,26 @@ mod tests {
     }
 
     #[test]
-    fn open_file_in_tab_invalidates_highlight_cache() {
+    fn each_tab_keeps_its_own_highlight_cache() {
         let mut app = App::new(&[], false);
+        app.active_buffer_mut().is_initial = false;
+        app.active_buffer_mut().rope = ropey::Rope::from_str("fn main() {}\n");
+        app.active_buffer_mut().language = crate::buffer::Language::Rust;
         app.refresh_highlight_cache(0, 1);
-        assert!(app.highlight_cache.line_spans(0).is_some());
+        let first = app.highlight_cache.line_spans(0).map(<[_]>::to_vec);
+        let parsed = app.highlight_cache.lines_parsed();
         let path = unique_temp_file("plain text");
         app.open_file_in_tab(&path).expect("open");
-        assert!(
-            app.highlight_cache.line_spans(0).is_none(),
-            "opening a file must invalidate the previous buffer's highlight cache"
+        app.refresh_highlight_cache(0, 1);
+        let second = app.highlight_cache.line_spans(0).map(<[_]>::to_vec);
+        assert_ne!(first, second, "the new tab gets its own spans");
+        app.switch_tab(-1);
+        app.refresh_highlight_cache(0, 1);
+        assert_eq!(app.highlight_cache.line_spans(0).map(<[_]>::to_vec), first);
+        assert_eq!(
+            app.highlight_cache.lines_parsed(),
+            parsed,
+            "returning parses nothing new"
         );
         let _ = fs::remove_file(&path);
     }
@@ -6881,6 +6960,8 @@ mod tests {
         app.show_file_dialog(true);
         app.file_path_input = path.to_string_lossy().to_string();
         app.close_file_dialog(0);
+        assert!(app.show_confirm, "Save As asks before replacing the file");
+        app.close_confirm(true);
         assert!(app.show_file_dialog, "dialog stays open on save failure");
         assert!(
             app.file_dialog_message.contains("Permission denied")

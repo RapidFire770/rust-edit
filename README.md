@@ -11,7 +11,7 @@
 
 <div align="center">
 
-![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)![Version](https://img.shields.io/badge/version-0.1.5-blue)![Platform](https://img.shields.io/badge/platform-Linux-blue?logo=linux&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)[![Release](https://img.shields.io/github/v/release/RapidFire770/rust-edit)][releases-url]![Platform](https://img.shields.io/badge/platform-Linux-blue?logo=linux&logoColor=white)
 
 </div>
 
@@ -99,7 +99,7 @@ rust-edit --help
 rust-edit --version
 ```
 
-`-h` and `--help` list the options and exit. `--version` and `-V` print the version and exit. `--` ends option parsing, so a file that is itself named `--help` or `--version` still opens:
+`-h` and `--help` list the options and exit. `--version` and `-V` print the version and exit. `--idun` and `--no-idun` force the Commodore 64 layout on or off (see [Idun](#commodore-64-through-an-idun-cartridge)). `--` ends option parsing, so a file that is itself named `--help` or `--version` still opens:
 
 ```bash
 rust-edit -- --help
@@ -111,7 +111,7 @@ Every other argument is a path to open.
 
 A file you can read but not write opens with a read-only notice. The status bar says Read-only. Ctrl+S explains why the save failed and leaves the modified mark on the tab. Your edits stay in the tab. Save As (Ctrl+Alt+S) can store a copy in a folder you can write.
 
-`sudo rust-edit` only works after install links the program into `/usr/local/bin`. sudo does not search `~/.local/bin`. If that link is missing, pass the real program path:
+If you skipped the `/usr/local/bin` link during install, `sudo rust-edit` is not found. Pass the real program path instead:
 
 ```bash
 sudo ~/.local/bin/rust-edit /etc/hosts
@@ -124,22 +124,25 @@ The notice prints that command with the path of the binary you are running.
 The menu bar is **File**, **Edit**, **Tools**, and **Settings**. Alt+F, Alt+E, Alt+T, and Alt+S open them. A click opens them too. Left, Right, and Tab move between those four menus while one is open.
 
 - **File** creates a tab, opens and saves, closes a tab, and quits. Closing or quitting with unsaved edits asks you to confirm.
-- **Edit** is Undo, Redo, Cut, Copy, Paste, and Select All. They are the same actions as Ctrl+Z, Ctrl+Y, Ctrl+X, Ctrl+C, Ctrl+V, and Ctrl+A. Cut with no selection copies the current line and leaves it in place. Select All selects the whole buffer even while Find is open. Ctrl+A in that bar still replaces every match. Ctrl+A does nothing while Go to Line is open, and Edit → Select All still selects the whole buffer. Ctrl+C and Ctrl+X put the text on the system clipboard. Pasting with the terminal (Ctrl+Shift+V, or Super+V) inserts the whole clipboard at the cursor, and Ctrl+Z removes that paste in one step.
-- **Open** and **Save As** start as a path dialog. **Browse…** opens the folder listing. On Open, that listing can switch to recent files; each recent row shows `name @ directory`, and a long directory is truncated from the left. Click `[x]`, or press Delete or Backspace, to drop one recent; **Clear** empties the list. Paths that no longer exist are removed when you open the list. On Save As, type a file name and choose **Use folder** to save into the folder you are viewing.
-- **File → Open Project Folder** lists recent project folders the same way, and **Browse** picks another directory. **File → Project Browser** shows or hides that folder's tree. The tree opens on the left. Left and Right move it, the same as a symbol list. Enter or a click opens a file, or expands a folder. `x` or `[x]` hides the tree and keeps the folder for the rest of the session. `r` reloads the folders that are open. The same `[` / `]` keys and the inner-edge drag resize it while it has the keyboard or while you drag. Opening at the saved widths can still refuse the other side. A pair that is already open draws narrower until 12 columns will not fit. Quitting does not reopen the tree. The recent folder list is kept.
+- **Edit** is Undo, Redo, Cut, Copy, Paste, and Select All, the same actions as Ctrl+Z, Ctrl+Y, Ctrl+X, Ctrl+C, Ctrl+V, and Ctrl+A. Cut with no selection copies the current line and leaves it in place. Ctrl+C and Ctrl+X use the system clipboard. A terminal paste (Ctrl+Shift+V or Super+V) goes in at the cursor, and one Ctrl+Z takes it back out.
+- While Find is open, Ctrl+A replaces every match. While Go to Line is open, Ctrl+A does nothing. Edit → Select All selects the whole file in both cases.
+- **Open** and **Save As** start as a path dialog. A path can start with `~` for your home folder. Save As asks before it replaces a file that already exists. **Browse…** opens the folder listing. On Open, that listing can switch to recent files; each recent row shows `name @ directory`, and a long directory is truncated from the left. Click `[x]`, or press Delete or Backspace, to drop one recent; **Clear** empties the list. Paths that no longer exist are removed when you open the list. On Save As, type a file name and choose **Use folder** to save into the folder you are viewing.
+- **File → Open Project Folder** lists recent project folders the same way, and **Browse** picks another directory. The recent list is kept between sessions.
+- **File → Project Browser** shows or hides that folder's tree. It opens on the left, and Left and Right move it, the same as a symbol list. Enter or a click opens a file or expands a folder. `x` or `[x]` hides the tree and keeps the folder until you quit. `r` reloads the open folders. `[` and `]`, or a drag on the inner edge, resize it. The tree does not reopen on the next start.
 - **Tools → Find & Replace** opens the find bar. Tab moves from the query, to the replacement, to the command keys. On the command keys, `n` and `N` move between matches, and `c`, `x`, and `w` toggle case, regular expression, and whole word. Whole word applies to a plain search. A regular expression is the pattern you type.
+- Enter and `r` replace the current match with the replacement as written. While the bar is open, Ctrl+A replaces every match. An empty replacement leaves the text alone. Replace All on a regular expression expands groups such as `$1`, and follows the case toggle like the search does.
 - **Tools → Go to Line** opens a one-row bar. Type a line number, counting from 1, and press Enter or click `[ Go ]`. The caret moves to the start of that line and the bar closes. A missing line leaves the bar open and shows `No such line`. Esc closes it. The desktop shortcut is Ctrl+G. On the Idun terminal the Tools item opens it, and Ctrl+G stays help.
-- Enter and `r` replace the current match and insert the replacement as written. While the bar is open, Ctrl+A replaces every match. An empty replacement leaves the text alone. Replace All on a regular expression expands `$` groups such as `$1`, and it matches case exactly even when the case toggle is off.
 - **Tools → Format Document** formats the current file. The status bar names the formatter that ran (`rustfmt`, `black`, `prettier`, `clang-format`, `gofmt`, `zig`, `perltidy`, `stylua`, `xmllint`, or editor preferences). PHP, Ruby, SQL, INI, TOML, shell, and the other languages without one of those tools use the editor-preferences cleanup. When an external formatter runs and fails, the file is left as it was and a message explains why.
 - **Tools → Word Count** (Alt+W) reports words, characters, and lines for the file. A selection adds the same word and character counts for that span.
 - **Tools → Function List** and **Tools → Variables List** open a panel of names in the current file. There is no shortcut to open one. Enter or a click jumps to the name. Esc leaves the panel open and returns to the editor. Alt+Left and Alt+Right focus the open list on that side. The header of that list uses the accent background while it has the keyboard. `x` or `[x]` closes it. Left and Right move the focused list to that side. With that panel focused, `[` narrows it and `]` widens it by one column. Drag the vertical bar on its inner edge to resize it with the mouse. The two lists stay open together only on opposite sides. Rust, Python, Go, JavaScript, TypeScript, Java, C#, C, and C++ are scanned. Another kind of file says it has no symbol list.
 - When the active file is `.bas`, Tools shows **Renumber Lines** and **Compile to PRG**. Renumber asks for a step, filled in as 10. Compile asks for a path, a step filled in as 10, and whether to strip `REM`. The source stays as it is. `rust-edit --bas2prg file.bas` compiles with step 10 and keeps comments. `--step` and `--strip-rem` change that. `-o` sets the output path.
 - **Settings → Configure** sets tab size, word wrap, line numbers, syntax highlighting, spellcheck, and whether unmodified files reload on their own.
+- **Tools → Toggle Syntax Highlighting** is the same switch as in Configure. Turning color off helps on a slow machine or a very large file.
 - **Tools → Toggle Spellcheck** is the same switch. While it is on, misspelled words keep their syntax color and gain a red underline, and a word you are still typing is underlined after a brief pause or as soon as you leave it. In code, that mark is limited to comments and strings. Markdown, plain text, and reStructuredText check the writing and skip fenced code. Put the cursor on a marked word and press F7, or choose **Tools → Spelling (F7)**. Pick a suggestion with the keyboard or a click. **Add word** saves it in `dictionary.txt` next to `config.toml`. **Tools → Dictionary** lists those words. **Add** and **Edit** open a text box on top of the list. Delete, Backspace, or `[x]` removes a word. **Ignore** hides that spelling until you quit. Spellcheck uses the SCOWL American English word list.
 - **Settings → Themes** applies a built-in theme or edits a custom one. The editor redraws with the new colors immediately.
 - **Settings → Help** is the same window as F1: Shortcuts, Languages, and About.
 
-Enter keeps the indentation of the current line, and adds one more level when that line ends in `{`, `[`, `(`, or `:`. Tab inserts spaces at the cursor. The number of spaces is your tab size. A selection indents with Tab and dedents with Shift+Tab.
+Enter keeps the indentation of the current line, and adds one more level when that line ends in `{`, `[`, `(`, or `:`. Tab inserts spaces at the cursor. The number of spaces is your tab size. A tab character already in a file lines up at the next tab stop, and wide characters such as CJK text and emoji take two columns. A selection indents with Tab and dedents with Shift+Tab.
 
 ### Files changed on disk
 
@@ -210,61 +213,62 @@ rust-edit starts from these defaults. Changing a setting, or opening a file, wri
 | Spellcheck          | Off                   | `spellcheck`           |
 | Syntax highlighting | On                    | `syntax_highlighting`  |
 | Theme               | Dark Red              | `theme` = `"dark-red"` |
+| Idun layout         | Auto                  | `idun`                 |
 
-Theme names in that file are `dark-red`, `light`, `high-contrast`, `solarized`, `monochrome`, and `terminal-green`, plus the name of any theme you create. The editor also keeps up to 10 recent file paths in the same file. Uninstall leaves this directory alone.
+Theme names in that file are `dark-red`, `light`, `high-contrast`, `solarized`, `monochrome`, and `terminal-green`, plus the name of any theme you create. `idun` is `"on"`, `"off"`, or `"auto"`. Auto turns the Idun layout on only when `TERM` is `vt100`. The editor also keeps up to 10 recent file paths in the same file. Uninstall leaves this directory alone.
 
 ## Languages
 
 Highlighting follows the file extension. A few names are recognized with no extension: `Makefile`, `GNUmakefile`, `Gemfile`, `Rakefile`, `Vagrantfile`, `config.ru`, and the shell startup files `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile`, `.zshrc`, and `.zprofile`.
 
-| Language         | Extensions                                                             |
-|------------------|------------------------------------------------------------------------|
-| Bash / shell     | `.sh`, `.bash`, `.zsh`, `.fish`                                        |
-| BASIC            | `.bas`                                                                 |
-| Batch            | `.bat`, `.cmd`                                                         |
-| C                | `.c`, `.h`                                                             |
-| C#               | `.cs`, `.csx`                                                          |
-| C++              | `.cpp`, `.cc`, `.cxx`, `.cp`, `.hpp`, `.hh`, `.hxx`, `.inl`, `.ipp`    |
-| Clojure          | `.clj`, `.cljs`, `.cljc`                                               |
-| CSS              | `.css`                                                                 |
-| D                | `.d`, `.di`                                                            |
-| Diff             | `.diff`, `.patch`                                                      |
-| Erlang           | `.erl`, `.hrl`                                                         |
-| Go               | `.go`                                                                  |
-| Groovy           | `.groovy`, `.gvy`, `.gradle`                                           |
-| Haskell          | `.hs`                                                                  |
-| HTML             | `.html`, `.htm`, `.shtml`, `.xhtml`                                    |
-| INI              | `.ini`, `.cfg`                                                         |
-| Java             | `.java`                                                                |
-| Java Properties  | `.properties`                                                          |
-| JavaScript       | `.js`, `.mjs`, `.jsx`                                                  |
-| JSON             | `.json`                                                                |
-| JSONC            | `.jsonc`                                                               |
-| KickAss          | `.asm`                                                                 |
-| LaTeX            | `.tex`, `.ltx`                                                         |
-| Lisp             | `.lisp`, `.cl`, `.el`, `.scm`, `.ss`                                   |
-| Lua              | `.lua`                                                                 |
-| Makefile         | `.mk`, `.mak`, and the filename `Makefile`                             |
-| Markdown         | `.md`, `.markdown`                                                     |
-| Objective-C      | `.m`                                                                   |
-| Objective-C++    | `.mm`                                                                  |
-| OCaml            | `.ml`, `.mli`                                                          |
-| Perl             | `.pl`, `.pm`, `.pod`                                                   |
-| PHP              | `.php`, `.phtml`, `.php3`, `.php4`, `.php5`, `.php7`, `.phps`, `.phpt` |
-| Python           | `.py`, `.pyw`, `.pyi`, `.py3`                                          |
-| R                | `.r`                                                                   |
-| reStructuredText | `.rst`, `.rest`                                                        |
-| Ruby             | `.rb`, `.rake`, `.gemspec`, plus `Gemfile` and `Rakefile`              |
-| Rust             | `.rs`                                                                  |
-| Scala            | `.scala`, `.sbt`                                                       |
-| SQL              | `.sql`, `.ddl`, `.dml`                                                 |
-| Tcl              | `.tcl`                                                                 |
-| TeX              | `.sty`, `.cls`                                                         |
-| TOML             | `.toml`                                                                |
-| TypeScript       | `.ts`, `.tsx`                                                          |
-| XML              | `.xml`, `.xsd`, `.xslt`, `.svg`, `.rss`, `.opml`                       |
-| YAML             | `.yaml`, `.yml`                                                        |
-| Zig              | `.zig`                                                                 |
+| Language         | Extensions                                                                    |
+|------------------|-------------------------------------------------------------------------------|
+| Bash / Shell     | `.sh`, `.bash`, `.zsh`, `.fish`, and the shell startup files above            |
+| BASIC            | `.bas`                                                                        |
+| Batch            | `.bat`, `.cmd`                                                                |
+| C                | `.c`, `.h`                                                                    |
+| C#               | `.cs`, `.csx`                                                                 |
+| C++              | `.cpp`, `.cc`, `.cxx`, `.cp`, `.hpp`, `.hh`, `.hxx`, `.inl`, `.ipp`           |
+| Clojure          | `.clj`, `.cljs`, `.cljc`                                                      |
+| CSS              | `.css`                                                                        |
+| D                | `.d`, `.di`                                                                   |
+| Diff             | `.diff`, `.patch`                                                             |
+| Erlang           | `.erl`, `.hrl`                                                                |
+| Go               | `.go`                                                                         |
+| Groovy           | `.groovy`, `.gvy`, `.gradle`                                                  |
+| Haskell          | `.hs`                                                                         |
+| HTML             | `.html`, `.htm`, `.shtml`, `.xhtml`                                           |
+| INI              | `.ini`, `.cfg`                                                                |
+| Java             | `.java`                                                                       |
+| Java Properties  | `.properties`                                                                 |
+| JavaScript       | `.js`, `.mjs`, `.jsx`                                                         |
+| JSON             | `.json`                                                                       |
+| JSONC            | `.jsonc`                                                                      |
+| KickAss          | `.asm`                                                                        |
+| LaTeX            | `.tex`, `.ltx`                                                                |
+| Lisp             | `.lisp`, `.cl`, `.el`, `.scm`, `.ss`                                          |
+| Lua              | `.lua`                                                                        |
+| Makefile         | `.mk`, `.mak`, `Makefile`, `GNUmakefile`                                      |
+| Markdown         | `.md`, `.markdown`                                                            |
+| Objective-C      | `.m`                                                                          |
+| Objective-C++    | `.mm`                                                                         |
+| OCaml            | `.ml`, `.mli`                                                                 |
+| Perl             | `.pl`, `.pm`, `.pod`                                                          |
+| PHP              | `.php`, `.phtml`, `.php3`, `.php4`, `.php5`, `.php7`, `.phps`, `.phpt`        |
+| Python           | `.py`, `.pyw`, `.pyi`, `.py3`                                                 |
+| R                | `.r`                                                                          |
+| reStructuredText | `.rst`, `.rest`                                                               |
+| Ruby             | `.rb`, `.rake`, `.gemspec`, `Gemfile`, `Rakefile`, `Vagrantfile`, `config.ru` |
+| Rust             | `.rs`                                                                         |
+| Scala            | `.scala`, `.sbt`                                                              |
+| SQL              | `.sql`, `.ddl`, `.dml`                                                        |
+| Tcl              | `.tcl`                                                                        |
+| TeX              | `.sty`, `.cls`                                                                |
+| TOML             | `.toml`                                                                       |
+| TypeScript       | `.ts`, `.tsx`                                                                 |
+| XML              | `.xml`, `.xsd`, `.xslt`, `.svg`, `.rss`, `.opml`                              |
+| YAML             | `.yaml`, `.yml`                                                               |
+| Zig              | `.zig`                                                                        |
 
 Markdown is highlighted as Markdown source. `.h` is C. `.conf`, `.t`, and `.pyx` stay plain text.
 
@@ -303,7 +307,7 @@ rust-edit is aimed at common Linux terminals, including kitty, WezTerm, Alacritt
 
 ### Commodore 64 through an Idun cartridge
 
-On the cartridge's terminal (`TERM=vt100`), rust-edit switches to a 24-row layout by itself. Download `rust-edit-x.x.x-aarch64-unknown-linux-musl.tar.gz` and run `./install.sh` from the unpacked folder.
+On the cartridge's terminal (`TERM=vt100`), rust-edit switches to a 24-row layout by itself. `--idun` turns that layout on in any terminal, and `--no-idun` keeps it off. The `idun` key in `config.toml` sets the default. Download `rust-edit-x.x.x-aarch64-unknown-linux-musl.tar.gz` and run `./install.sh` from the unpacked folder.
 
 To build that binary on a workstation, Zig has to be on `PATH`. Syntax highlighting pulls in a C library, and that build uses Zig instead of `aarch64-linux-musl-gcc`.
 

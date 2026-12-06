@@ -10,8 +10,6 @@
 // State lives on `App` (state-on-App convention from confirm/file_browser);
 // this module only renders + exposes geometry helpers the mouse handler reuses.
 
-#![allow(dead_code)]
-
 use crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};

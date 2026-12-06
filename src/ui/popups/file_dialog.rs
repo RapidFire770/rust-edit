@@ -9,8 +9,6 @@
 // instead opens the browser on top of it, and confirming in the browser
 // populates `file_path_input` here.
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -83,9 +81,8 @@ pub fn render(
     ));
 
     let labels = button_labels(is_save);
-    let is_primary = [true, false, false];
 
-    let mut btn_row = ButtonRow::new(&labels, &is_primary);
+    let mut btn_row = ButtonRow::new(&labels);
 
     // `file_dialog_selected` is 0..=2; map directly onto the row.
     btn_row.select(Some(app.file_dialog_selected.min(2)));

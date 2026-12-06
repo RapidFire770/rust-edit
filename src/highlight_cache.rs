@@ -48,11 +48,11 @@ impl HighlightCache {
         }
     }
 
+    #[cfg(test)]
     /// Ensure spans exist for `[view_start, view_start + view_count)`.
     /// May highlight extra overscan around that window. Cheap no-op on hit.
     /// `source` is a caller-chosen buffer identity so two gen-0 files cannot alias.
     #[allow(clippy::too_many_arguments)] // public API takes highlighter, lines, window, and cache key
-    #[allow(dead_code)] // tests call this wrapper; production fill uses ensure_window_edited
     pub fn ensure_window(
         &mut self,
         highlighter: &SyntaxHighlighter,
@@ -106,6 +106,10 @@ impl HighlightCache {
             }
             None => false,
         };
+        let edited = self.keys != Some((language, generation, source, palette_key))
+            && same_doc
+            && !full
+            && edit_from.is_some();
         if self.keys != Some((language, generation, source, palette_key)) {
             if same_doc && !full {
                 if let Some(line) = edit_from {
@@ -127,13 +131,18 @@ impl HighlightCache {
             return;
         }
 
-        let overscan = overscan_lines(view_count);
+        // Overscan is a prefetch for scrolling. After an edit only the rows on
+        // screen are parsed: typing would otherwise re-parse three screens
+        // above and below on every keystroke. The next scroll past the cached
+        // rows fetches the overscan again.
+        let overscan = if edited {
+            0
+        } else {
+            overscan_lines(view_count)
+        };
+        let view_end = n_lines.min(view_start.saturating_add(view_count));
         let desired_start = view_start.saturating_sub(overscan);
-        let desired_end = n_lines.min(
-            view_start
-                .saturating_add(view_count)
-                .saturating_add(overscan),
-        );
+        let desired_end = n_lines.min(view_end.saturating_add(overscan));
 
         if desired_start >= desired_end {
             self.spans.clear();
@@ -143,7 +152,8 @@ impl HighlightCache {
             return;
         }
 
-        if self.covers(desired_start, desired_end) {
+        if self.covers(view_start.min(view_end), view_end) {
+            self.keys = Some((language, generation, source, palette_key));
             return;
         }
 
@@ -157,12 +167,10 @@ impl HighlightCache {
         self.keys = Some((language, generation, source, palette_key));
     }
 
-    #[allow(dead_code)] // exercised by highlight_cache unit tests
     pub fn start_line(&self) -> usize {
         self.start_line
     }
 
-    #[allow(dead_code)] // exercised by highlight_cache unit tests
     pub fn spans(&self) -> &[Vec<Span<'static>>] {
         &self.spans
     }
@@ -500,9 +508,40 @@ mod tests {
         let full = sh.highlight(&refs.join("\n"), Language::Rust);
         assert_eq!(
             cache
-                .line_spans(90)
+                .line_spans(155)
                 .and_then(|spans| spans.first().and_then(|s| s.style.fg)),
-            full[90].first().and_then(|s| s.style.fg)
+            full[155].first().and_then(|s| s.style.fg)
+        );
+    }
+
+    #[test]
+    fn an_edit_parses_the_screen_not_the_overscan() {
+        let sh = SyntaxHighlighter::new();
+        let lines = comment_across_checkpoint_lines();
+        let n = lines.len();
+        let mut cache = HighlightCache::new();
+        cache.ensure_window(&sh, line_at(&lines), n, 150, 20, Language::Rust, 1, 1);
+        cache.reset_parse_counter();
+        cache.ensure_window_edited(
+            &sh,
+            line_at(&lines),
+            n,
+            150,
+            20,
+            Language::Rust,
+            2,
+            1,
+            Some(160),
+            false,
+        );
+        // Replay from checkpoint 128 to the end of the 20 visible rows.
+        assert_eq!(cache.lines_parsed(), 170 - 128);
+        cache.reset_parse_counter();
+        cache.ensure_window(&sh, line_at(&lines), n, 150, 20, Language::Rust, 2, 1);
+        assert_eq!(
+            cache.lines_parsed(),
+            0,
+            "a frame with no scroll reuses the rows"
         );
     }
 

@@ -182,7 +182,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
         lines.push(Line::from(""));
     }
     let labels = footer_labels(state.mode);
-    let mut row = ButtonRow::new(labels, &vec![false; labels.len()]);
+    let mut row = ButtonRow::new(labels);
     if state.button < labels.len() {
         row.select(Some(state.button));
     } else {

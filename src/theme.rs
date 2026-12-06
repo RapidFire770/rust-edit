@@ -2,8 +2,6 @@
 // Default "dark-red" must match docs/ui-design-sample-2.jpg aesthetic (red header bar + dark editor).
 // All UI colors MUST come from Theme (AGENTS.md rule).
 
-#![allow(dead_code)]
-
 use ratatui::style::{Color, Modifier, Style};
 use serde::{Deserialize, Serialize};
 
@@ -376,36 +374,6 @@ impl Theme {
         ]
     }
 
-    /// Style a role name. Unknown roles fall back to editor_fg on editor_bg.
-    pub fn style_for(&self, role: &str) -> Style {
-        let fg: Color = match role {
-            "header_fg" => Color::from(&self.header_fg),
-            "keyword" => Color::from(&self.keyword),
-            "string" => Color::from(&self.string),
-            "comment" => Color::from(&self.comment),
-            "function" => Color::from(&self.function),
-            "number" => Color::from(&self.number),
-            "type" | "type_name" => Color::from(&self.type_name),
-            "accent" => Color::from(&self.accent),
-            "line_number" => Color::from(&self.line_number_fg),
-            _ => Color::from(&self.editor_fg),
-        };
-        let bg: Option<Color> = match role {
-            "header_bg" => Some(Color::from(&self.header_bg)),
-            "status_bg" => Some(Color::from(&self.status_bg)),
-            "selection" => Some(Color::from(&self.selection_bg)),
-            _ => None,
-        };
-        let mut s = Style::default().fg(fg);
-        if let Some(b) = bg {
-            s = s.bg(b);
-        }
-        if role == "keyword" || role == "function" || role == "type" {
-            s = s.add_modifier(Modifier::BOLD);
-        }
-        s
-    }
-
     /// Get header style (bg + fg).
     pub fn header_style(&self) -> Style {
         let mut style = Style::default()
@@ -439,10 +407,6 @@ impl Theme {
         } else {
             Style::default().bg(Color::from(&self.selection_bg))
         }
-    }
-
-    pub fn accent_style(&self) -> Style {
-        Style::default().fg(Color::from(&self.accent))
     }
 
     /// Style for the cursor (block/reverse style). Uses cursor_fg as the highlight color.

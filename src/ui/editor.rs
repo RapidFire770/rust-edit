@@ -1,8 +1,6 @@
 // Main editing view, line numbers, cursor, selection, syntax spans.
 // Presentation only. Receives state from App/Buffer + highlighter.
 
-#![allow(dead_code)]
-
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -169,6 +167,7 @@ fn render_unwrapped(
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     let hscroll = buf.scroll_offset.1;
+    let tab = app.config.tab_size as usize;
     for ii in 0..visible_lines.max(1) {
         let line_idx = start_line + ii;
         if line_idx >= n_lines {
@@ -194,6 +193,7 @@ fn render_unwrapped(
             hline.as_ref(),
             line_start_byte,
             hscroll,
+            tab,
             buf.selection.as_ref(),
             theme.selection_style(),
             None,
@@ -226,21 +226,17 @@ fn render_wrapped(
         return Vec::new();
     }
 
-    // Prefix sum: prefix[lidx] = first global screen row of logical line `lidx`.
-    let mut prefix: Vec<usize> = Vec::with_capacity(full_layout.breaks.len() + 1);
-    prefix.push(0);
-    let mut prev = 0usize;
-    for line_breaks in &full_layout.breaks {
-        prev += line_breaks.len() + 1;
-        prefix.push(prev);
-    }
-
-    let start_line = crate::wrap::first_logical_line_for_screen_row(full_layout, scroll_screen_row);
-
+    let tab = app.config.tab_size as usize;
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(visible_lines);
+    // Global screen row where each logical line starts, counted as we go.
+    let mut line_first_global_row = 0usize;
 
-    'outer: for (lidx, line_breaks) in full_layout.breaks.iter().enumerate().skip(start_line) {
+    'outer: for (lidx, line_breaks) in full_layout.breaks.iter().enumerate() {
         let rows_in_line = line_breaks.len() + 1;
+        if line_first_global_row + rows_in_line <= scroll_screen_row {
+            line_first_global_row += rows_in_line;
+            continue;
+        }
         let line_start_byte = buf.rope.line_to_byte(lidx);
         let line_end_byte = if lidx + 1 < n_lines {
             buf.rope.line_to_byte(lidx + 1)
@@ -248,17 +244,6 @@ fn render_wrapped(
             buf.rope.len_bytes()
         };
 
-        // Sub-row byte boundaries. sub_starts[0] = line_start_byte; sub_starts[k]
-        // = breaks[k-1]. sub_ends[k] = breaks[k] (or line_end_byte for the last).
-        let mut sub_starts: Vec<usize> = Vec::with_capacity(rows_in_line);
-        sub_starts.push(line_start_byte);
-        for &brk in line_breaks.iter() {
-            sub_starts.push(brk);
-        }
-        let mut sub_ends: Vec<usize> = line_breaks.clone();
-        sub_ends.push(line_end_byte);
-
-        let line_first_global_row = prefix[lidx];
         for sub in 0..rows_in_line {
             let global_row = line_first_global_row + sub;
             if global_row < scroll_screen_row {
@@ -267,8 +252,13 @@ fn render_wrapped(
             if lines.len() >= visible_lines {
                 break 'outer;
             }
-            let sub_start_byte = sub_starts[sub];
-            let sub_end_byte = sub_ends[sub];
+            // A break byte is the first byte of the next sub-row.
+            let sub_start_byte = if sub == 0 {
+                line_start_byte
+            } else {
+                line_breaks[sub - 1]
+            };
+            let sub_end_byte = line_breaks.get(sub).copied().unwrap_or(line_end_byte);
             let is_first_sub = sub == 0;
             let gutter = Span::styled(
                 gutter_prefix(app.config.show_line_numbers, lidx + 1, !is_first_sub),
@@ -289,6 +279,7 @@ fn render_wrapped(
                 hline.as_ref(),
                 line_start_byte,
                 0,
+                tab,
                 buf.selection.as_ref(),
                 theme.selection_style(),
                 Some(sub_start_byte..sub_end_byte),
@@ -298,62 +289,10 @@ fn render_wrapped(
             ));
             lines.push(Line::from(spans));
         }
+        line_first_global_row += rows_in_line;
     }
 
     lines
-}
-
-/// For future: accept precomputed highlights or scroll info for better decoupling.
-pub fn render_with_highlights(
-    f: &mut Frame,
-    area: Rect,
-    theme: &Theme,
-    highlighted: &[Vec<Span<'static>>],
-    cursor_line: usize,
-    cursor_col: usize,
-    start_line: usize,
-) {
-    // Simplified version if needed later.
-    let mut lines: Vec<Line> = Vec::new();
-    for (i, hline) in highlighted.iter().enumerate() {
-        let line_idx = start_line + i;
-        // ASCII gutter — see note above (U+2502 width ambiguity shifts cursor).
-        let gutter = gutter_prefix(true, line_idx + 1, false);
-        let mut spans = vec![Span::styled(gutter, theme.line_number_style())];
-        let is_cursor = line_idx == cursor_line;
-        let mut char_count = 0usize;
-        for sp in hline {
-            let txt = sp.content.clone();
-            if is_cursor {
-                let mut chars: Vec<char> = txt.chars().collect();
-                for (j, ch) in chars.drain(..).enumerate() {
-                    if char_count + j == cursor_col {
-                        spans.push(Span::styled(
-                            ch.to_string(),
-                            sp.style.patch(theme.selection_style()),
-                        ));
-                    } else {
-                        spans.push(Span::styled(ch.to_string(), sp.style));
-                    }
-                }
-                char_count += txt.chars().count();
-            } else {
-                spans.push(sp.clone());
-            }
-        }
-        lines.push(Line::from(spans));
-    }
-    while lines.len() < area.height as usize {
-        lines.push(Line::from(""));
-    }
-    let editor = Paragraph::new(lines)
-        .style(editor_base_style(
-            false,
-            &crate::idun::IdunPalette::builtin(),
-            theme,
-        ))
-        .block(Block::default().borders(Borders::NONE));
-    f.render_widget(editor, area);
 }
 
 pub(crate) fn editor_base_style(
@@ -396,6 +335,7 @@ mod tests {
             &plain,
             0,
             0,
+            4,
             Some(&(0..2)),
             theme.selection_style(),
             None,
@@ -409,6 +349,7 @@ mod tests {
             &plain,
             0,
             0,
+            4,
             None,
             Style::default(),
             None,
@@ -428,6 +369,7 @@ mod tests {
             &blank,
             0,
             0,
+            4,
             Some(&(0..1)),
             theme.selection_style(),
             None,

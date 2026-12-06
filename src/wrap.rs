@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use ropey::Rope;
 
 #[derive(Debug, Clone, Default)]
@@ -31,27 +29,6 @@ pub fn first_logical_line_for_screen_row(layout: &WrapLayout, scroll_screen_row:
         prefix += rows;
     }
     layout.breaks.len() - 1
-}
-
-/// Given a screen-row scroll offset and a visible screen-row count, return the
-/// `(logical_start_line, logical_count)` window that covers all visible screen
-/// rows. Used to feed `refresh_highlight_cache` correct logical-line arguments
-/// under word wrap (where `scroll_offset.0` is a screen row, not a logical
-/// line — see final-review Critical-1).
-///
-/// Scroll past the wrapped total is clamped to the last full page
-/// (`total.saturating_sub(visible_screen_rows)`), matching `clamp_scroll_wrapped`,
-/// so cache fill and the renderer describe the same window.
-pub fn visible_logical_window(
-    rope: &Rope,
-    scroll_screen_row: usize,
-    visible_screen_rows: usize,
-    width: usize,
-    tab_size: u8,
-) -> (usize, usize) {
-    let n = rope.len_lines();
-    let layout = compute_layout(rope, 0, n, width, tab_size);
-    logical_window(&layout, scroll_screen_row, visible_screen_rows)
 }
 
 pub fn logical_window(
@@ -160,10 +137,28 @@ pub fn total_screen_rows(rope: &Rope, width: usize, tab_size: u8) -> usize {
     compute_layout(rope, 0, n, width, tab_size).total_screen_rows
 }
 
+/// Display columns `ch` takes when it starts at column `col`. A tab runs to
+/// the next multiple of `tab`. Anything else takes its Unicode width: 2 for
+/// CJK and most emoji, 0 for combining marks and control characters. Wrap,
+/// paint, the hardware cursor, clicks, and horizontal scroll all count with
+/// this, so they agree on where a character sits.
+pub fn char_cols(ch: char, col: usize, tab: usize) -> usize {
+    if ch == '\t' {
+        tab - col % tab
+    } else {
+        unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
+    }
+}
+
+/// Display columns of `chars`, stopping at the line terminator.
+pub fn text_cols(chars: impl Iterator<Item = char>, tab: usize) -> usize {
+    chars
+        .take_while(|&ch| ch != '\n' && ch != '\r')
+        .fold(0, |col, ch| col + char_cols(ch, col, tab))
+}
+
 /// Compute the wrap layout for `count` logical lines starting at `start_line`.
-/// `width` is in display columns (excludes the gutter). Tabs advance to the next
-/// multiple of `tab_size`; ASCII chars count as 1 column; all other chars count
-/// as 1 column (CJK-width approximation deferred — see "Future" in spec §6).
+/// `width` is in display columns (excludes the gutter); see `char_cols`.
 pub fn compute_layout(
     rope: &Rope,
     start_line: usize,
@@ -215,7 +210,7 @@ fn wrap_one_line(
         if ch == '\n' || ch == '\r' {
             continue;
         }
-        let advance = if ch == '\t' { tab - (col % tab) } else { 1 };
+        let advance = char_cols(ch, col, tab);
         let abs_byte = line_start_byte + byte_in_line;
 
         if col + advance > width {
@@ -223,16 +218,16 @@ fn wrap_one_line(
             if let Some(space_byte) = last_space_byte {
                 // Word break: end row at the byte after the space (exclusive).
                 breaks.push(space_byte + 1);
-                // Resume on the current char; the new row's width is the width of
-                // the chars from (space+1) to current_char inclusive.
-                // col - col_after_last_space = width of (space, current_char) exclusive;
-                // adding advance (current char) gives the new row's col.
-                col = (col - col_after_last_space) + advance;
+                // The new row holds the chars after the space, then this one.
+                // Nothing after the last space is a tab, but this char may be,
+                // so its width is taken again at its new column.
+                let carried = col - col_after_last_space;
+                col = carried + char_cols(ch, carried, tab);
                 last_space_byte = None;
             } else {
                 // Char fallback: break right before this char.
                 breaks.push(abs_byte);
-                col = advance;
+                col = char_cols(ch, 0, tab);
                 last_space_byte = None;
             }
         } else {
@@ -341,22 +336,13 @@ pub fn screen_col_of_byte(
     display_col_between(rope, sub_start, line_end, tab)
 }
 
-/// Display columns in `[start, end)`, stopping at a newline. Tabs advance to
-/// the next multiple of `tab`, same as `wrap_one_line`.
+/// Display columns in `[start, end)`, stopping at a newline.
 fn display_col_between(rope: &Rope, start: usize, end: usize, tab: usize) -> usize {
     if start >= end || start >= rope.len_bytes() {
         return 0;
     }
     let end = end.min(rope.len_bytes());
-    let mut col = 0usize;
-    for ch in rope.byte_slice(start..end).chars() {
-        if ch == '\n' || ch == '\r' {
-            break;
-        }
-        let advance = if ch == '\t' { tab - (col % tab) } else { 1 };
-        col += advance;
-    }
-    col
+    text_cols(rope.byte_slice(start..end).chars(), tab)
 }
 
 /// Byte offset of the cursor placed at (`screen_row`, `col`) within the layout's
@@ -459,7 +445,7 @@ fn walk_sub_row_to_col(
         // Mirror `wrap_one_line`'s tab accounting: a tab advances to the next
         // multiple of `tab` columns. If `col` falls inside the tab's span we
         // stop at the tab's start byte (the cursor cannot sit mid-tab).
-        let advance = if ch == '\t' { tab - (cur_col % tab) } else { 1 };
+        let advance = char_cols(ch, cur_col, tab);
         if cur_col + advance > col {
             break;
         }
@@ -476,6 +462,22 @@ mod tests {
 
     fn layout(text: &str, start: usize, count: usize, width: usize, tab: u8) -> WrapLayout {
         compute_layout(&Rope::from_str(text), start, count, width, tab)
+    }
+
+    #[test]
+    fn a_tab_carried_to_a_new_row_is_measured_there() {
+        let rope = Rope::from_str("abcdefghi\tXYZWVUTSRQ");
+        let layout = compute_layout(&rope, 0, 1, 10, 4);
+        let text = rope.to_string();
+        let mut start = 0;
+        for &end in layout.breaks[0].iter().chain(std::iter::once(&text.len())) {
+            assert!(
+                text_cols(text[start..end].chars(), 4) <= 10,
+                "{:?}",
+                &text[start..end]
+            );
+            start = end;
+        }
     }
 
     #[test]
@@ -774,7 +776,8 @@ mod tests {
         // Three short lines at width 80 — none wrap. Screen rows equal logical
         // lines. A scroll of 1 with 2 visible rows should map to lines [1..3).
         let rope = Rope::from_str("aaa\nbbb\nccc\n");
-        let (start, count) = visible_logical_window(&rope, 1, 2, 80, 4);
+        let (start, count) =
+            logical_window(&compute_layout(&rope, 0, rope.len_lines(), 80, 4), 1, 2);
         assert_eq!(start, 1);
         assert_eq!(count, 2);
     }
@@ -799,7 +802,8 @@ mod tests {
             4,
             "line 1 must wrap to 5 rows (4 breaks) at width 3"
         );
-        let (start, count) = visible_logical_window(&rope, 3, 2, 3, 4);
+        let (start, count) =
+            logical_window(&compute_layout(&rope, 0, rope.len_lines(), 3, 4), 3, 2);
         assert_eq!(
             start, 1,
             "window must start at the logical line containing screen row 3"
@@ -813,7 +817,8 @@ mod tests {
         // scroll_screen_row = 1 (2nd row of line 0), visible = 2 → covers rows 1
         // and 2 → lines 0 and 1.
         let rope = Rope::from_str("aaaa\nbb\n");
-        let (start, count) = visible_logical_window(&rope, 1, 2, 3, 4);
+        let (start, count) =
+            logical_window(&compute_layout(&rope, 0, rope.len_lines(), 3, 4), 1, 2);
         assert_eq!(start, 0);
         assert_eq!(count, 2);
     }
@@ -825,7 +830,8 @@ mod tests {
         // No trailing newline so ropey reports exactly 10 lines.
         let rope = Rope::from_str("a\nb\nc\nd\ne\nf\ng\nh\ni\nj");
         assert_eq!(rope.len_lines(), 10);
-        let (start, count) = visible_logical_window(&rope, 999, 5, 80, 4);
+        let (start, count) =
+            logical_window(&compute_layout(&rope, 0, rope.len_lines(), 80, 4), 999, 5);
         assert_eq!(start, 5, "past-end scroll must start at the last 5 lines");
         assert_eq!(count, 5);
     }
@@ -842,8 +848,16 @@ mod tests {
         let rope = Rope::from_str(&text);
         let scroll = 100usize;
         let vis = 20usize;
-        let (wide_start, _) = visible_logical_window(&rope, scroll, vis, 80, 4);
-        let (narrow_start, narrow_count) = visible_logical_window(&rope, scroll, vis, 20, 4);
+        let (wide_start, _) = logical_window(
+            &compute_layout(&rope, 0, rope.len_lines(), 80, 4),
+            scroll,
+            vis,
+        );
+        let (narrow_start, narrow_count) = logical_window(
+            &compute_layout(&rope, 0, rope.len_lines(), 20, 4),
+            scroll,
+            vis,
+        );
         assert!(
             narrow_start <= wide_start,
             "narrower wrap must not start later than the wide layout (narrow={narrow_start}, wide={wide_start})"

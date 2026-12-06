@@ -1,8 +1,6 @@
 // Find / Replace bar or popup logic.
 // Presentation + small state helpers.
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -52,10 +50,6 @@ pub struct FindState {
 impl FindState {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn is_active(&self) -> bool {
-        !self.query.is_empty()
     }
 
     /// True when keystrokes should edit a text field rather than navigate.

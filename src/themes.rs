@@ -9,8 +9,6 @@
 // silently and never crash startup, mirroring `Config::load`'s philosophy
 // (avoiding a `log` dependency for this path).
 
-#![allow(dead_code)]
-
 use crate::config::Config;
 use crate::theme::Theme;
 use std::fs;
@@ -103,7 +101,8 @@ impl ThemeRegistry {
 
         let file = dir.join(format!("{}.toml", sanitize_name(&theme.name)));
         let toml_str = toml::to_string_pretty(&theme).map_err(|e| format!("serialize: {e}"))?;
-        fs::write(&file, toml_str).map_err(|e| format!("write {}: {e}", file.display()))?;
+        crate::fs_access::write_synced(&file, toml_str.as_bytes())
+            .map_err(|e| format!("write {}: {e}", file.display()))?;
 
         // Replace-in-place if we just overwrote an existing custom, else append.
         if let Some(existing) = self.customs.iter_mut().find(|t| t.name == theme.name) {

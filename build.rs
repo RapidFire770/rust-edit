@@ -37,4 +37,11 @@ fn main() {
     let out = Path::new(&env::var("OUT_DIR").expect("OUT_DIR")).join("syntaxes.packdump");
     syntect::dumps::dump_to_uncompressed_file(&set, &out)
         .unwrap_or_else(|e| panic!("write {}: {e}", out.display()));
+
+    // The editor colors code with one theme. Loading ThemeSet::load_defaults()
+    // at launch would inflate all seven bundled themes to keep that one.
+    let themes = syntect::highlighting::ThemeSet::load_defaults();
+    let theme_out = Path::new(&env::var("OUT_DIR").expect("OUT_DIR")).join("theme.packdump");
+    syntect::dumps::dump_to_uncompressed_file(&themes.themes["base16-ocean.dark"], &theme_out)
+        .unwrap_or_else(|e| panic!("write {}: {e}", theme_out.display()));
 }

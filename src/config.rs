@@ -1,8 +1,6 @@
 // Config loading/saving (toml + XDG). Sprint 1.
 // All user-configurable values (AGENTS.md).
 
-#![allow(dead_code)]
-
 use crate::idun::{parse_idun_color, IdunPalette, IdunRole};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
@@ -159,16 +157,36 @@ impl Config {
         Self::config_dir().map(|d| d.join("config.toml"))
     }
 
-    /// Load from disk or return default. Never fails hard — always returns usable config.
-    pub fn load() -> Self {
-        if let Some(path) = Self::config_file() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                if let Some(cfg) = Self::from_toml_str(&content) {
-                    return cfg;
-                }
-            }
+    /// Load from disk or return default. A file that does not parse is
+    /// renamed to `config.toml.bad` before the defaults are used, because the
+    /// next save would otherwise overwrite it. The second value says so.
+    pub fn load() -> (Self, Option<String>) {
+        match Self::config_file() {
+            Some(path) => Self::load_from(&path),
+            None => (Self::default(), None),
         }
-        Self::default()
+    }
+
+    fn load_from(path: &std::path::Path) -> (Self, Option<String>) {
+        let Ok(content) = fs::read_to_string(path) else {
+            return (Self::default(), None);
+        };
+        if let Some(cfg) = Self::from_toml_str(&content) {
+            return (cfg, None);
+        }
+        let bad = path.with_extension("toml.bad");
+        let notice = match fs::rename(path, &bad) {
+            Ok(()) => format!(
+                "{} could not be read. It was renamed to {} and the defaults are in use.",
+                path.display(),
+                bad.display()
+            ),
+            Err(err) => format!(
+                "{} could not be read ({err}). The defaults are in use.",
+                path.display()
+            ),
+        };
+        (Self::default(), Some(notice))
     }
 
     pub fn from_toml_str(content: &str) -> Option<Self> {
@@ -185,7 +203,7 @@ impl Config {
             }
             if let Some(file) = Self::config_file() {
                 if let Ok(toml_str) = toml::to_string_pretty(self) {
-                    let _ = fs::write(file, toml_str);
+                    let _ = crate::fs_access::write_synced(&file, toml_str.as_bytes());
                 }
             }
         }
@@ -446,6 +464,23 @@ fn recent_path_is_directory(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_config_is_kept_as_bad_and_defaults_load() {
+        let dir = std::env::temp_dir().join(format!("rust-edit-badcfg-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        fs::write(&file, "tab_size = \"wide\"\n").unwrap();
+        let (cfg, notice) = Config::load_from(&file);
+        assert_eq!(cfg.tab_size, Config::default().tab_size);
+        assert!(notice.is_some());
+        assert!(!file.exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("config.toml.bad")).unwrap(),
+            "tab_size = \"wide\"\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn tmpfile(name: &str) -> PathBuf {
         let mut p = std::env::temp_dir();

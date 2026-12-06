@@ -22,6 +22,8 @@
   - Look into why the program is maxing out a CPU core on lower end hardware when nothing is happening on screen besides sitting at a static screen of text. The program should not be burning heavy CPU cycles to just blink a cursor on the screen while the user just has a document open and reading. Scrolling the document, typing and moving the cursor around needs to feel smooth and instant, this is the case when the file is still small, up to at least 500 lines.
   - Findings, measured on the cartridge: `docs/superpowers/notes/2026-12-01-pi-performance.md`. Design: `docs/superpowers/specs/2026-12-01-pi-performance-design.md`. Plan: `docs/superpowers/plans/2026-12-01-pi-performance.md`. 
 
+- [x] Code review fixes (6 Dec 2026): undo back to the saved text still showed the file as modified; tabs and wide characters put the cursor in the wrong column; plain Replace All landed in the wrong place after non-ASCII text; regex Replace All ignored the case toggle; Save As replaced files without asking; a bad config.toml was overwritten; Help and `--help` text fixes; Pi speedups (per-tab highlight cache, no overscan after an edit, one parse per line on Idun, buffered Idun output, release profile).
+
 ---
 
 # Features:

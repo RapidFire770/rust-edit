@@ -47,6 +47,10 @@ use crate::buffer::Buffer;
 use crate::ui::find::FindFocus;
 use crate::ui::popups;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// What to do with CLI args before the terminal is initialized.
 #[derive(Debug, PartialEq, Eq)]
 enum Startup {
@@ -66,8 +70,8 @@ enum Startup {
         step: u32,
         strip_rem: bool,
     },
-    /// `--bas2prg` was given without a usable input or option.
-    Bas2PrgUsage,
+    /// `--bas2prg` was given without a usable input or option. Says which.
+    Bas2PrgUsage(&'static str),
 }
 
 /// `-h` and `--help` print the option list. `--version` and `-V` print the
@@ -99,20 +103,22 @@ where
             "--version" | "-V" => return Startup::Version,
             "-h" | "--help" => return Startup::Help,
             "--bas2prg" => bas2prg = true,
-            "--idun" | "--no-idun" if bas2prg => return Startup::Bas2PrgUsage,
+            "--idun" | "--no-idun" if bas2prg => {
+                return Startup::Bas2PrgUsage("--idun and --no-idun do not apply to --bas2prg")
+            }
             "--idun" => idun = Some(true),
             "--no-idun" => idun = Some(false),
             "-o" | "--output" if bas2prg => match args.next() {
                 Some(path) => output = Some(path.as_ref().to_string()),
-                None => return Startup::Bas2PrgUsage,
+                None => return Startup::Bas2PrgUsage("-o needs a file name"),
             },
             "--step" if bas2prg => {
                 let Some(raw) = args.next() else {
-                    return Startup::Bas2PrgUsage;
+                    return Startup::Bas2PrgUsage("--step needs a number");
                 };
                 let raw = raw.as_ref();
                 if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return Startup::Bas2PrgUsage;
+                    return Startup::Bas2PrgUsage("--step takes a whole number");
                 }
                 // A digit string past u32::MAX is still past 63999. compile
                 // reports that range; it is not a usage error.
@@ -125,8 +131,11 @@ where
     if !bas2prg {
         return Startup::Run { files, idun };
     }
-    if idun.is_some() || files.len() != 1 {
-        return Startup::Bas2PrgUsage;
+    if idun.is_some() {
+        return Startup::Bas2PrgUsage("--idun and --no-idun do not apply to --bas2prg");
+    }
+    if files.len() != 1 {
+        return Startup::Bas2PrgUsage("give exactly one .bas file");
     }
     Startup::Bas2Prg {
         input: files.remove(0),
@@ -143,20 +152,25 @@ rust-edit {version}
 {description}
 
 Usage:
-  rust-edit [options] [file...]
-  rust-edit --bas2prg [-o output.prg] [--step N] [--strip-rem] file.bas
+  rust-edit [options] [FILE...]
+  rust-edit --bas2prg [-o FILE] [--step N] [--strip-rem] FILE.bas
 
 Options:
-  -h, --help     Show this help and exit
-  -V, --version  Print the version and exit
-  --idun         Use the Idun cartridge layout for this run
-  --no-idun      Use the desktop layout for this run
-  --             Treat later arguments as file names
+  -h, --help         Show this help and exit
+  -V, --version      Print the version and exit
+  --idun             Use the Idun cartridge layout for this run
+  --no-idun          Use the desktop layout for this run
+  --                 Treat every later argument as a file name
 
-  --bas2prg      Compile one .bas file to a PRG and exit
-  -o, --output   PRG path (default: the .bas name with a .prg suffix)
-  --step N       Line step, default 10
-  --strip-rem    Leave REM comments out of the PRG
+BASIC:
+  --bas2prg          Compile one .bas file to a PRG and exit
+  -o, --output FILE  Where to write the PRG (default: the .bas name with .prg)
+  --step N           Line number step, default 10
+  --strip-rem        Leave REM comments out of the PRG
+
+The Idun layout turns on by itself when TERM is vt100.
+Settings are kept in ~/.config/rust-edit/config.toml.
+Press F1 in the editor for every shortcut.
 ",
         version = env!("CARGO_PKG_VERSION"),
         description = env!("CARGO_PKG_DESCRIPTION"),
@@ -173,8 +187,9 @@ fn main() -> Result<()> {
             print!("{}", cli_help());
             return Ok(());
         }
-        Startup::Bas2PrgUsage => {
-            eprintln!("rust-edit --bas2prg [-o output.prg] [--step N] [--strip-rem] file.bas");
+        Startup::Bas2PrgUsage(reason) => {
+            eprintln!("rust-edit: {reason}");
+            eprintln!("usage: rust-edit --bas2prg [-o FILE] [--step N] [--strip-rem] file.bas");
             std::process::exit(2);
         }
         Startup::Bas2Prg {
@@ -220,13 +235,14 @@ fn main() -> Result<()> {
         }
         Startup::Run { files, idun } => (files, idun),
     };
-    let preview = crate::config::Config::load();
+    let (config, config_notice) = crate::config::Config::load();
     let idun_on = idun::active(
-        idun::Setting::parse(&preview.idun),
+        idun::Setting::parse(&config.idun),
         std::env::var("TERM").ok().as_deref(),
         flag == Some(true),
         flag == Some(false),
     );
+    restore_terminal_on_panic(idun_on);
     enable_raw_mode()?;
     let mut stdout = stdout();
     if idun_on {
@@ -240,9 +256,13 @@ fn main() -> Result<()> {
             EnableBracketedPaste
         )?;
     }
-    let mut app = App::new(&files, idun_on);
+    let mut app = App::with_config(&files, idun_on, config, config_notice);
     let res = if idun_on {
-        let mut terminal = Terminal::new(idun::AnsiBackend::new(stdout))?;
+        // Stdout's own buffer is 1 KB and flushes when full, so a full frame
+        // went out in pieces and the slow C64 terminal showed it half drawn.
+        // Ratatui flushes once per frame.
+        let out = std::io::BufWriter::with_capacity(8 * 1024, stdout);
+        let mut terminal = Terminal::new(idun::AnsiBackend::new(out))?;
         let res = run_app(&mut terminal, &mut app);
         terminal.clear()?;
         disable_raw_mode()?;
@@ -265,9 +285,34 @@ fn main() -> Result<()> {
 
     if let Err(err) = res {
         eprintln!("Error: {:?}", err);
+        std::process::exit(1);
     }
 
     Ok(())
+}
+
+/// A panic otherwise leaves the shell in raw mode, and on the desktop on the
+/// alternate screen with mouse capture on, which looks like a hung terminal.
+/// Put the terminal back before the default hook prints the message.
+fn restore_terminal_on_panic(idun_on: bool) {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let mut out = stdout();
+        if idun_on {
+            let _ = execute!(out, crossterm::style::ResetColor, crossterm::cursor::Show);
+        } else {
+            let _ = execute!(
+                out,
+                LeaveAlternateScreen,
+                DisableMouseCapture,
+                DisableFocusChange,
+                DisableBracketedPaste,
+                crossterm::cursor::Show
+            );
+        }
+        default_hook(info);
+    }));
 }
 
 /// Blink interval for the software cursor blink.
@@ -794,24 +839,7 @@ fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
                 return None;
             }
             let screen_y = crate::ui::layout::HEADER_ROWS + view_row as u16;
-            // Column within the sub-row: distance from the sub-row's start byte to the cursor.
-            let (line_idx, _col_in_line) = buf.cursor_position();
-            let line_first_byte = buf.rope.line_to_byte(line_idx);
-            // Find the sub-row containing the cursor.
-            let line_breaks = layout.breaks.get(line_idx).cloned().unwrap_or_default();
-            let mut sub_row_start_byte = line_first_byte;
-            for &brk in &line_breaks {
-                if buf.cursor < brk {
-                    break;
-                }
-                sub_row_start_byte = brk;
-            }
-            let col_offset = buf
-                .rope
-                .byte_slice(sub_row_start_byte..buf.cursor)
-                .to_string()
-                .chars()
-                .count();
+            let col_offset = crate::wrap::screen_col_of_byte(layout, &buf.rope, 0, buf.cursor);
             let screen_x =
                 app.editor_origin_x.get() + app.gutter_width() as u16 + col_offset as u16;
             Some((screen_x, screen_y))
@@ -1581,10 +1609,9 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 let extend = key.modifiers.contains(KeyModifiers::SHIFT)
                                     || (app.idun && app.select_latched);
                                 if app.config.word_wrap {
-                                    if let Some(layout) = active_wrap_layout(app) {
-                                        app.active_buffer_mut()
-                                            .move_screen_rows(&layout, -1, extend);
-                                    }
+                                    with_active_wrap_layout(app, |buf, layout| {
+                                        buf.move_screen_rows(layout, -1, extend)
+                                    });
                                 } else {
                                     let vis = app.editor_visible_lines.get().max(1);
                                     app.active_buffer_mut().move_lines_up(1, extend);
@@ -1595,10 +1622,9 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 let extend = key.modifiers.contains(KeyModifiers::SHIFT)
                                     || (app.idun && app.select_latched);
                                 if app.config.word_wrap {
-                                    if let Some(layout) = active_wrap_layout(app) {
-                                        app.active_buffer_mut()
-                                            .move_screen_rows(&layout, 1, extend);
-                                    }
+                                    with_active_wrap_layout(app, |buf, layout| {
+                                        buf.move_screen_rows(layout, 1, extend)
+                                    });
                                 } else {
                                     let vis = app.editor_visible_lines.get().max(1);
                                     app.active_buffer_mut().move_lines_down(1, extend);
@@ -2094,7 +2120,11 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
 /// Build the wrap layout for the active buffer's current viewport, or None
 /// when word_wrap is off. Used by mouse/cursor handlers that need screen-row
 /// translation outside the render path.
-fn active_wrap_layout(app: &mut App) -> Option<crate::wrap::WrapLayout> {
+/// Run `f` on the active buffer and its wrap layout when wrap is on.
+fn with_active_wrap_layout<R>(
+    app: &mut App,
+    f: impl FnOnce(&mut crate::buffer::Buffer, &crate::wrap::WrapLayout) -> R,
+) -> Option<R> {
     if !app.config.word_wrap {
         return None;
     }
@@ -2104,17 +2134,15 @@ fn active_wrap_layout(app: &mut App) -> Option<crate::wrap::WrapLayout> {
     // `ensure_wrap_layout` returns immediately while this flag is off. The
     // frame loop sets it; a direct page chord has to as well.
     buf.word_wrap = true;
-    buf.ensure_wrap_layout();
-    buf.cached_wrap().cloned()
+    buf.with_wrap_layout(f)
 }
 
 fn editor_page(app: &mut App, down: bool, extend: bool) {
     let visible = app.editor_visible_lines.get().max(1);
     if app.config.word_wrap {
-        if let Some(layout) = active_wrap_layout(app) {
-            app.active_buffer_mut()
-                .page_wrapped(&layout, down, visible, extend);
-        }
+        with_active_wrap_layout(app, |buf, layout| {
+            buf.page_wrapped(layout, down, visible, extend)
+        });
     } else {
         if down {
             app.active_buffer_mut().page_down(visible, extend);
@@ -2546,21 +2574,21 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
                             if let Some(local) = editor_local_x(app, x).filter(|col| *col >= gutter)
                             {
                                 let col_in_row = local - gutter;
-                                let layout = active_wrap_layout(app);
-                                let buf = app.active_buffer_mut();
-                                if let Some(layout) = layout {
+                                let placed = with_active_wrap_layout(app, |buf, layout| {
                                     // Wrap on: editor_y is a screen row offset; add scroll.
                                     let screen_row = buf.scroll_offset.0 + editor_y;
                                     let target_byte = crate::wrap::byte_of_screen_row(
-                                        &layout, &buf.rope, 0, screen_row, col_in_row,
+                                        layout, &buf.rope, 0, screen_row, col_in_row,
                                     );
                                     buf.cursor = target_byte.min(buf.rope.len_bytes());
                                     buf.clear_selection();
                                     // Screen-row ensure: in-view clicks are a no-op. The
                                     // unwrapped helper treats scroll_offset.0 as a logical
                                     // line and jumps the page under wrap.
-                                    buf.ensure_cursor_visible_wrapped(&layout, vis);
-                                } else {
+                                    buf.ensure_cursor_visible_wrapped(layout, vis);
+                                });
+                                if placed.is_none() {
+                                    let buf = app.active_buffer_mut();
                                     let hscroll = buf.scroll_offset.1;
                                     // visual_col must account for hscroll: screen col 0 in content == logical hscroll
                                     let visual_col = col_in_row + hscroll;
@@ -2793,17 +2821,17 @@ fn extend_drag_to_mouse(app: &mut App) {
         return;
     }
     let col_in_row = local - gutter;
-    let layout = active_wrap_layout(app);
-    let buf = app.active_buffer_mut();
-    let target_byte = if let Some(layout) = layout {
+    let wrapped = with_active_wrap_layout(app, |buf, layout| {
         let screen_row = buf.scroll_offset.0 + editor_y;
-        crate::wrap::byte_of_screen_row(&layout, &buf.rope, 0, screen_row, col_in_row)
-    } else {
+        crate::wrap::byte_of_screen_row(layout, &buf.rope, 0, screen_row, col_in_row)
+    });
+    let buf = app.active_buffer_mut();
+    let target_byte = wrapped.unwrap_or_else(|| {
         let hscroll = buf.scroll_offset.1;
         let visual_col = col_in_row + hscroll;
         let visual_line = buf.scroll_offset.0 + editor_y;
         buf.byte_at_visual(visual_line, visual_col)
-    };
+    });
     buf.mouse_extend_to(target_byte);
 }
 
@@ -7625,22 +7653,25 @@ mod startup_tests {
                 idun: None,
             }
         );
-        assert_eq!(startup_from_args(["--bas2prg"]), Startup::Bas2PrgUsage);
+        assert_eq!(
+            startup_from_args(["--bas2prg"]),
+            Startup::Bas2PrgUsage("give exactly one .bas file")
+        );
         assert_eq!(
             startup_from_args(["--bas2prg", "a.bas", "b.bas"]),
-            Startup::Bas2PrgUsage
+            Startup::Bas2PrgUsage("give exactly one .bas file")
         );
         assert_eq!(
             startup_from_args(["--bas2prg", "--idun", "a.bas"]),
-            Startup::Bas2PrgUsage
+            Startup::Bas2PrgUsage("--idun and --no-idun do not apply to --bas2prg")
         );
         assert_eq!(
             startup_from_args(["--bas2prg", "-o"]),
-            Startup::Bas2PrgUsage
+            Startup::Bas2PrgUsage("-o needs a file name")
         );
         assert_eq!(
             startup_from_args(["--bas2prg", "--step", "a.bas"]),
-            Startup::Bas2PrgUsage
+            Startup::Bas2PrgUsage("--step takes a whole number")
         );
     }
 
