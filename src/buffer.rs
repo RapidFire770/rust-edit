@@ -1,8 +1,6 @@
 // Buffer struct + Ropey wrapper + core editing ops (insert, delete, undo, indent, etc.)
 // Sprint 1 core implementation target. See Design Spec §6 and AGENTS §6.
 
-#![allow(dead_code)]
-
 use ropey::Rope;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -110,7 +108,7 @@ fn lines_touched(rope: &Rope, start: usize, removed: usize) -> (usize, usize) {
         let last = (start + removed - 1).min(len - 1);
         let mut old_count = rope.byte_to_line(last).saturating_sub(start_line) + 1;
         let next = last + 1;
-        if next < len && rope.byte(last) == b'\n' {
+        if next < len && matches!(rope.byte(last), b'\n' | b'\r') {
             let follow = rope.byte_to_line(next);
             if follow >= start_line + old_count {
                 old_count += 1;
@@ -173,7 +171,137 @@ pub enum Language {
     KickAsm,
 }
 
+/// Files recognized by their whole name, in any letter case, before the extension.
+pub const FILE_NAMES: &[(&str, Language)] = &[
+    ("Makefile", Language::Makefile),
+    ("GNUmakefile", Language::Makefile),
+    ("Gemfile", Language::Ruby),
+    ("Rakefile", Language::Ruby),
+    ("Vagrantfile", Language::Ruby),
+    ("config.ru", Language::Ruby),
+    (".bashrc", Language::Bash),
+    (".bash_profile", Language::Bash),
+    (".bash_login", Language::Bash),
+    (".bash_logout", Language::Bash),
+    (".profile", Language::Bash),
+    (".zshrc", Language::Bash),
+    (".zprofile", Language::Bash),
+];
+
+/// Extensions, in lowercase. Help's Languages tab is built from this table and
+/// `FILE_NAMES`, so a new entry shows up there with no second list to edit.
+pub const EXTENSIONS: &[(&str, Language)] = &[
+    ("rs", Language::Rust),
+    ("py", Language::Python),
+    ("pyw", Language::Python),
+    ("pyi", Language::Python),
+    ("py3", Language::Python),
+    ("md", Language::Markdown),
+    ("markdown", Language::Markdown),
+    ("json", Language::Json),
+    ("jsonc", Language::Jsonc),
+    ("toml", Language::Toml),
+    ("yaml", Language::Yaml),
+    ("yml", Language::Yaml),
+    ("ini", Language::Ini),
+    ("cfg", Language::Ini),
+    ("sh", Language::Bash),
+    ("bash", Language::Bash),
+    ("zsh", Language::Bash),
+    ("fish", Language::Bash),
+    ("c", Language::C),
+    ("h", Language::C),
+    ("cpp", Language::Cpp),
+    ("cc", Language::Cpp),
+    ("cxx", Language::Cpp),
+    ("hpp", Language::Cpp),
+    ("hh", Language::Cpp),
+    ("hxx", Language::Cpp),
+    ("inl", Language::Cpp),
+    ("ipp", Language::Cpp),
+    ("cp", Language::Cpp),
+    ("js", Language::Javascript),
+    ("mjs", Language::Javascript),
+    ("jsx", Language::Javascript),
+    ("ts", Language::Typescript),
+    ("tsx", Language::Typescript),
+    ("java", Language::Java),
+    ("cs", Language::CSharp),
+    ("csx", Language::CSharp),
+    ("go", Language::Go),
+    ("zig", Language::Zig),
+    ("php", Language::Php),
+    ("phtml", Language::Php),
+    ("php3", Language::Php),
+    ("php4", Language::Php),
+    ("php5", Language::Php),
+    ("php7", Language::Php),
+    ("phps", Language::Php),
+    ("phpt", Language::Php),
+    ("rb", Language::Ruby),
+    ("rake", Language::Ruby),
+    ("gemspec", Language::Ruby),
+    ("pl", Language::Perl),
+    ("pm", Language::Perl),
+    ("pod", Language::Perl),
+    ("sql", Language::Sql),
+    ("ddl", Language::Sql),
+    ("dml", Language::Sql),
+    ("html", Language::Html),
+    ("htm", Language::Html),
+    ("shtml", Language::Html),
+    ("xhtml", Language::Html),
+    ("css", Language::Css),
+    ("xml", Language::Xml),
+    ("xsd", Language::Xml),
+    ("xslt", Language::Xml),
+    ("svg", Language::Xml),
+    ("rss", Language::Xml),
+    ("opml", Language::Xml),
+    ("lua", Language::Lua),
+    ("scala", Language::Scala),
+    ("sbt", Language::Scala),
+    ("hs", Language::Haskell),
+    ("r", Language::R),
+    ("clj", Language::Clojure),
+    ("cljs", Language::Clojure),
+    ("cljc", Language::Clojure),
+    ("erl", Language::Erlang),
+    ("hrl", Language::Erlang),
+    ("groovy", Language::Groovy),
+    ("gvy", Language::Groovy),
+    ("gradle", Language::Groovy),
+    ("mk", Language::Makefile),
+    ("mak", Language::Makefile),
+    ("properties", Language::JavaProperties),
+    ("m", Language::ObjectiveC),
+    ("mm", Language::ObjectiveCpp),
+    ("diff", Language::Diff),
+    ("patch", Language::Diff),
+    ("tex", Language::Latex),
+    ("ltx", Language::Latex),
+    ("sty", Language::Tex),
+    ("cls", Language::Tex),
+    ("tcl", Language::Tcl),
+    ("ml", Language::OCaml),
+    ("mli", Language::OCaml),
+    ("rst", Language::RestructuredText),
+    ("rest", Language::RestructuredText),
+    ("lisp", Language::Lisp),
+    ("cl", Language::Lisp),
+    ("el", Language::Lisp),
+    ("scm", Language::Lisp),
+    ("ss", Language::Lisp),
+    ("d", Language::D),
+    ("di", Language::D),
+    ("bat", Language::Batch),
+    ("cmd", Language::Batch),
+    ("bas", Language::Basic),
+    ("asm", Language::KickAsm),
+];
+
 impl Language {
+    #[cfg(test)]
     /// Every variant, for tests that must not skip a newly added language.
     pub const ALL: &[Language] = &[
         Language::Plain,
@@ -279,70 +407,17 @@ impl Language {
     }
 
     pub fn from_path(path: &Path) -> Self {
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            match name.to_ascii_lowercase().as_str() {
-                "makefile" | "gnumakefile" => return Language::Makefile,
-                "gemfile" | "rakefile" | "vagrantfile" | "config.ru" => return Language::Ruby,
-                ".bashrc" | ".bash_profile" | ".bash_login" | ".bash_logout" | ".profile"
-                | ".zshrc" | ".zprofile" => return Language::Bash,
-                _ => {}
-            }
-        }
-        match path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "rs" => Language::Rust,
-            "py" | "pyw" | "pyi" | "py3" => Language::Python,
-            "md" | "markdown" => Language::Markdown,
-            "json" => Language::Json,
-            "jsonc" => Language::Jsonc,
-            "toml" => Language::Toml,
-            "yaml" | "yml" => Language::Yaml,
-            "ini" | "cfg" => Language::Ini,
-            "sh" | "bash" | "zsh" | "fish" => Language::Bash,
-            "c" | "h" => Language::C,
-            "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "inl" | "ipp" | "cp" => Language::Cpp,
-            "js" | "mjs" | "jsx" => Language::Javascript,
-            "ts" | "tsx" => Language::Typescript,
-            "java" => Language::Java,
-            "cs" | "csx" => Language::CSharp,
-            "go" => Language::Go,
-            "zig" => Language::Zig,
-            "php" | "phtml" | "php3" | "php4" | "php5" | "php7" | "phps" | "phpt" => Language::Php,
-            "rb" | "rake" | "gemspec" => Language::Ruby,
-            "pl" | "pm" | "pod" => Language::Perl,
-            "sql" | "ddl" | "dml" => Language::Sql,
-            "html" | "htm" | "shtml" | "xhtml" => Language::Html,
-            "css" => Language::Css,
-            "xml" | "xsd" | "xslt" | "svg" | "rss" | "opml" => Language::Xml,
-            "lua" => Language::Lua,
-            "scala" | "sbt" => Language::Scala,
-            "hs" => Language::Haskell,
-            "r" => Language::R,
-            "clj" | "cljs" | "cljc" => Language::Clojure,
-            "erl" | "hrl" => Language::Erlang,
-            "groovy" | "gvy" | "gradle" => Language::Groovy,
-            "mk" | "mak" => Language::Makefile,
-            "properties" => Language::JavaProperties,
-            "m" => Language::ObjectiveC,
-            "mm" => Language::ObjectiveCpp,
-            "diff" | "patch" => Language::Diff,
-            "tex" | "ltx" => Language::Latex,
-            "sty" | "cls" => Language::Tex,
-            "tcl" => Language::Tcl,
-            "ml" | "mli" => Language::OCaml,
-            "rst" | "rest" => Language::RestructuredText,
-            "lisp" | "cl" | "el" | "scm" | "ss" => Language::Lisp,
-            "d" | "di" => Language::D,
-            "bat" | "cmd" => Language::Batch,
-            "bas" => Language::Basic,
-            "asm" => Language::KickAsm,
-            _ => Language::Plain,
-        }
+        let lookup = |table: &[(&str, Language)], key: &str| {
+            table
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                .map(|(_, lang)| *lang)
+        };
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        lookup(FILE_NAMES, name)
+            .or_else(|| lookup(EXTENSIONS, ext))
+            .unwrap_or(Language::Plain)
     }
 
     /// Token that starts a line comment, without the space inserted on comment.
@@ -458,9 +533,13 @@ pub struct Buffer {
     /// Used as an invalidation key by the highlight cache so spans are only recomputed
     /// on edit or scroll into new lines (see AGENTS §6 "Syntax Highlighting").
     pub generation: u64,
-    /// Longest line in chars (no `\n`/`\r`). Refreshed when `generation` changes.
+    /// Widest line in display columns (no `\n`/`\r`), from `line_cols`.
     pub max_line_width: usize,
-    max_line_width_gen: u64,
+    /// Display columns of each line, for `max_line_width`. Valid for the
+    /// (generation, tab width) in `line_cols_key`; `record_edit` patches the
+    /// edited lines so a keystroke does not rescan the whole file.
+    line_cols: Vec<usize>,
+    line_cols_key: Option<(u64, usize)>,
     /// Unique identity for this buffer instance. Used as the highlight-cache
     /// `source` so two gen-0 files cannot alias each other.
     pub id: u64,
@@ -499,6 +578,10 @@ pub struct Buffer {
     )>,
     /// Max undo depth (keeps memory reasonable).
     max_undo: usize,
+    /// Text as last loaded or saved. Undo and redo compare against it, so
+    /// stepping back to the saved text clears the modified mark and stepping
+    /// away from it sets the mark, whichever stack the step came from.
+    saved_rope: Rope,
 
     wrap_cache: Option<CachedWrap>,
     /// First logical line of edits since the last highlight fill.
@@ -532,7 +615,8 @@ impl Buffer {
             tab_size: 4,
             generation: 0,
             max_line_width: 0,
-            max_line_width_gen: u64::MAX,
+            line_cols: Vec::new(),
+            line_cols_key: None,
             id: next_buffer_id(),
             disk_stamp: None,
             auto_reload: false,
@@ -541,6 +625,7 @@ impl Buffer {
             undo_stack: Vec::with_capacity(32),
             redo_stack: Vec::new(),
             max_undo: 100,
+            saved_rope: Rope::new(),
             wrap_cache: None,
             local_edit_from: None,
             force_rehighlight: false,
@@ -564,7 +649,7 @@ impl Buffer {
             .as_ref()
             .and_then(|p| crate::file_watch::FileStamp::of(p));
         Self {
-            rope,
+            rope: rope.clone(),
             path,
             language,
             is_modified: false,
@@ -579,7 +664,8 @@ impl Buffer {
             tab_size: 4,
             generation: 0,
             max_line_width: 0,
-            max_line_width_gen: u64::MAX,
+            line_cols: Vec::new(),
+            line_cols_key: None,
             id: next_buffer_id(),
             disk_stamp,
             auto_reload: false,
@@ -588,6 +674,7 @@ impl Buffer {
             undo_stack: Vec::with_capacity(32),
             redo_stack: Vec::new(),
             max_undo: 100,
+            saved_rope: rope.clone(),
             wrap_cache: None,
             local_edit_from: None,
             force_rehighlight: false,
@@ -607,19 +694,17 @@ impl Buffer {
         self.rope.line(idx).to_string()
     }
 
-    /// Current cursor as (line, col) 0-based.
+    /// Current cursor as (line, display column) 0-based. See `wrap::char_cols`.
     pub fn cursor_position(&self) -> (usize, usize) {
         if self.rope.len_chars() == 0 {
             return (0, 0);
         }
         let line = self.rope.byte_to_line(self.cursor);
         let line_start_byte = self.rope.line_to_byte(line);
-        let col = self
-            .rope
-            .byte_slice(line_start_byte..self.cursor)
-            .to_string()
-            .chars()
-            .count();
+        let col = crate::wrap::text_cols(
+            self.rope.byte_slice(line_start_byte..self.cursor).chars(),
+            self.tab_cols(),
+        );
         (line, col)
     }
 
@@ -628,45 +713,11 @@ impl Buffer {
     /// Used for paint, mouse hit testing, hardware cursor X, and viewport width.
     pub const GUTTER_WIDTH: usize = 6;
 
-    /// Set cursor from a visual line (absolute buffer line, 0-based) and visual column (chars after gutter).
-    /// Used for mouse clicks in editor.
+    /// Set cursor from a visual line (absolute buffer line, 0-based) and a
+    /// display column after the gutter. Used for mouse clicks in the editor.
+    /// A row below the last line places the caret at the end of the file.
     pub fn set_cursor_from_visual(&mut self, visual_line: usize, visual_col: usize) {
-        let n = self.line_count();
-        if visual_line >= n {
-            // Support clicking in padded blank rows below content to place at EOF (append).
-            if n == 0 {
-                self.cursor = 0;
-            } else {
-                let last = n - 1;
-                let ls = self.rope.line_to_byte(last);
-                let lstr = self.line(last);
-                let full = lstr.chars().count();
-                let mut byte = ls;
-                for (i, c) in lstr.chars().enumerate() {
-                    if i >= full {
-                        break;
-                    }
-                    byte += c.len_utf8();
-                }
-                self.cursor = byte;
-            }
-            self.clear_selection();
-            return;
-        }
-        let line_start_byte = self.rope.line_to_byte(visual_line);
-        let line_str = self.line(visual_line);
-        // Exclude the trailing `\n`/`\r` from column counting (ropey keeps it in
-        // `.line()`). Without this, a click past the last real character would
-        // place the cursor on the newline byte instead of at end-of-content.
-        let line_str = line_str.trim_end_matches(['\n', '\r']);
-        let mut byte = line_start_byte;
-        for (chars, ch) in line_str.chars().enumerate() {
-            if chars >= visual_col {
-                break;
-            }
-            byte += ch.len_utf8();
-        }
-        self.cursor = byte;
+        self.cursor = self.byte_at_visual(visual_line, visual_col);
         self.clear_selection();
         // Do not auto-adjust here; callers (mouse place) decide whether to ensure_visible
         // to avoid unwanted jumps when clicking inside the current viewport.
@@ -693,29 +744,39 @@ impl Buffer {
         }
     }
 
-    pub fn compute_max_line_width(&self) -> usize {
-        let n = self.line_count();
-        let mut max = 0usize;
-        for i in 0..n {
-            let w = self
-                .rope
-                .line(i)
-                .chars()
-                .filter(|&c| c != '\n' && c != '\r')
-                .count();
-            if w > max {
-                max = w;
-            }
-        }
-        max
+    fn cols_of_line(&self, line: usize) -> usize {
+        crate::wrap::text_cols(self.rope.line(line).chars(), self.tab_cols())
     }
 
     pub fn refresh_max_line_width(&mut self) {
-        if self.max_line_width_gen == self.generation {
+        let key = (self.generation, self.tab_cols());
+        if self.line_cols_key == Some(key) {
             return;
         }
-        self.max_line_width = self.compute_max_line_width();
-        self.max_line_width_gen = self.generation;
+        self.line_cols = (0..self.line_count())
+            .map(|line| self.cols_of_line(line))
+            .collect();
+        self.line_cols_key = Some(key);
+        self.max_line_width = self.line_cols.iter().copied().max().unwrap_or(0);
+    }
+
+    /// `record_edit` runs just before the edit's `bump_generation`, so the
+    /// patched widths are keyed to the generation that follows.
+    fn patch_line_cols(&mut self, start_line: usize, old_count: usize, new_count: usize) {
+        let tab = self.tab_cols();
+        if self.line_cols_key != Some((self.generation, tab))
+            || start_line + old_count > self.line_cols.len()
+        {
+            self.line_cols_key = None;
+            return;
+        }
+        let fresh: Vec<usize> = (start_line..start_line + new_count)
+            .map(|line| self.cols_of_line(line))
+            .collect();
+        self.line_cols
+            .splice(start_line..start_line + old_count, fresh);
+        self.max_line_width = self.line_cols.iter().copied().max().unwrap_or(0);
+        self.line_cols_key = Some((self.generation.wrapping_add(1), tab));
     }
 
     /// Max `scroll_offset.1` such that the viewport still shows content.
@@ -739,25 +800,34 @@ impl Buffer {
         self.clamp_hscroll();
     }
 
-    /// Compute the byte offset for a visual line and column (does not mutate).
+    /// Byte offset at a display column of a line (does not mutate). A column
+    /// inside a tab or a wide character maps to that character's start. A
+    /// column past the text stops before the line terminator, so a click past
+    /// the end lands at end of content, not on the newline. A line past the
+    /// end of the buffer maps to the end of the file.
     pub fn byte_at_visual(&self, visual_line: usize, visual_col: usize) -> usize {
         if visual_line >= self.line_count() {
             return self.rope.len_bytes();
         }
-        let line_start_byte = self.rope.line_to_byte(visual_line);
-        // `rope.line()` includes the trailing `\n` (and a stray `\r` on CRLF
-        // files). Exclude the terminator from column counting so a click past the
-        // last real char lands at end-of-content, not on the newline byte.
-        let line_str = self.line(visual_line);
-        let line_str = line_str.trim_end_matches(['\n', '\r']);
-        let mut byte = line_start_byte;
-        for (chars, ch) in line_str.chars().enumerate() {
-            if chars >= visual_col {
+        let tab = self.tab_cols();
+        let mut byte = self.rope.line_to_byte(visual_line);
+        let mut col = 0usize;
+        for ch in self.rope.line(visual_line).chars() {
+            if ch == '\n' || ch == '\r' {
                 break;
             }
+            let advance = crate::wrap::char_cols(ch, col, tab);
+            if col + advance > visual_col {
+                break;
+            }
+            col += advance;
             byte += ch.len_utf8();
         }
         byte
+    }
+
+    fn tab_cols(&self) -> usize {
+        self.tab_size.max(1) as usize
     }
 
     /// Save snapshot for undo (call before a mutating operation).
@@ -776,10 +846,12 @@ impl Buffer {
         self.redo_stack.clear();
     }
 
+    #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
 
+    #[cfg(test)]
     pub fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
     }
@@ -801,7 +873,7 @@ impl Buffer {
             self.selection = prev_sel;
             self.scroll_offset = prev_scroll;
             self.selection_anchor = prev_anchor;
-            self.is_modified = !self.undo_stack.is_empty(); // rough
+            self.is_modified = self.rope != self.saved_rope;
             self.discard_local_edit();
             self.bump_generation();
         }
@@ -824,6 +896,7 @@ impl Buffer {
             self.selection = next_sel;
             self.scroll_offset = next_scroll;
             self.selection_anchor = next_anchor;
+            self.is_modified = self.rope != self.saved_rope;
             self.discard_local_edit();
             self.bump_generation();
         }
@@ -1142,20 +1215,7 @@ impl Buffer {
         if target_row >= self.line_count() {
             return;
         }
-        let line_start_byte = self.rope.line_to_byte(target_row);
-        let line_str = self.line(target_row);
-        // Exclude the trailing `\n`/`\r` (kept by ropey's `.line()`) from the
-        // column clamp. Otherwise a preferred column >= real width would clamp to
-        // the newline's position and land the cursor ON the terminator byte.
-        let line_str = line_str.trim_end_matches(['\n', '\r']);
-        let target_col = preferred_col.min(line_str.chars().count());
-        let mut byte_off = line_start_byte;
-        for (i, c) in line_str.chars().enumerate() {
-            if i >= target_col {
-                break;
-            }
-            byte_off += c.len_utf8();
-        }
+        let byte_off = self.byte_at_visual(target_row, preferred_col);
         if extend_selection {
             self.extend_selection_to(byte_off);
         } else {
@@ -1220,6 +1280,20 @@ impl Buffer {
         });
     }
 
+    /// Run `f` with the wrap layout borrowed out of the cache, so a cursor
+    /// move does not clone a `Vec` per line. `f` must only move the caret or
+    /// the view; an edit inside it would leave the restored layout stale.
+    pub fn with_wrap_layout<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &crate::wrap::WrapLayout) -> R,
+    ) -> Option<R> {
+        self.ensure_wrap_layout();
+        let cache = self.wrap_cache.take()?;
+        let out = f(self, &cache.layout);
+        self.wrap_cache = Some(cache);
+        Some(out)
+    }
+
     pub fn cached_wrap(&self) -> Option<&crate::wrap::WrapLayout> {
         let width = self.visible_width.max(1);
         self.wrap_cache.as_ref().and_then(|cache| {
@@ -1238,6 +1312,7 @@ impl Buffer {
             self.local_edit_from
                 .map_or(start_line, |prev| prev.min(start_line)),
         );
+        self.patch_line_cols(start_line, old_count, new_count);
         let width = self.visible_width.max(1);
         let tab = self.tab_size;
         let Some(cache) = self.wrap_cache.as_mut() else {
@@ -1276,14 +1351,8 @@ impl Buffer {
     /// keystroke in long files. The logic mirrors `ensure_cursor_visible`.
     pub fn adjust_scroll(&mut self) {
         if self.word_wrap {
-            self.ensure_wrap_layout();
-            let layout = self
-                .wrap_cache
-                .as_ref()
-                .expect("ensure_wrap_layout fills the cache")
-                .layout
-                .clone();
-            self.ensure_cursor_visible_wrapped(&layout, self.visible_lines.max(1));
+            let vis = self.visible_lines.max(1);
+            self.with_wrap_layout(|buf, layout| buf.ensure_cursor_visible_wrapped(layout, vis));
             return;
         }
         let v = self.visible_lines.max(1);
@@ -1857,6 +1926,12 @@ impl Buffer {
     /// remapped like `replace_document`, then `is_modified = false`.
     pub fn reload_from(&mut self, new_text: &str) {
         self.replace_document(new_text);
+        self.mark_saved();
+    }
+
+    /// The current text matches the file on disk.
+    pub fn mark_saved(&mut self) {
+        self.saved_rope = self.rope.clone();
         self.is_modified = false;
     }
 
@@ -1865,7 +1940,7 @@ impl Buffer {
         self.language = Language::from_path(&path);
         self.disk_stamp = crate::file_watch::FileStamp::of(&path);
         self.path = Some(path);
-        self.is_modified = false;
+        self.mark_saved();
         self.disk_gone_notified = false;
     }
 
@@ -2737,6 +2812,48 @@ mod tests {
     }
 
     #[test]
+    fn columns_count_tabs_to_the_next_stop_and_wide_chars_as_two() {
+        let mut b = Buffer::from_str("\tab\n日本x\n", None);
+        b.tab_size = 4;
+        b.cursor = 2; // after "\ta"
+        assert_eq!(b.cursor_position(), (0, 5));
+        assert_eq!(b.byte_at_visual(0, 2), 0, "inside the tab maps to the tab");
+        assert_eq!(b.byte_at_visual(0, 4), 1);
+        let line1 = b.rope.line_to_byte(1);
+        assert_eq!(
+            b.byte_at_visual(1, 3),
+            line1 + 3,
+            "right half of 本 maps to 本"
+        );
+        assert_eq!(b.byte_at_visual(1, 99), line1 + 7);
+        b.refresh_max_line_width();
+        assert_eq!(b.max_line_width, 6);
+    }
+
+    #[test]
+    fn undo_back_past_a_save_marks_the_buffer_modified() {
+        let mut b = Buffer::from_str("hello\n", None);
+        b.insert("x");
+        b.mark_saved();
+        b.undo();
+        assert_eq!(b.text(), "hello\n");
+        assert!(b.is_modified, "disk holds the edit that was undone");
+        b.redo();
+        assert!(!b.is_modified, "redo returns to the saved text");
+    }
+
+    #[test]
+    fn undo_to_the_saved_text_clears_the_modified_mark() {
+        let mut b = Buffer::from_str("hello\n", None);
+        b.insert("x");
+        b.mark_saved();
+        b.insert("y");
+        assert!(b.is_modified);
+        b.undo();
+        assert!(!b.is_modified);
+    }
+
+    #[test]
     fn replace_byte_range_is_one_undo_and_lands_after_the_new_word() {
         let mut buf = Buffer::from_str("say teh now", None);
         buf.replace_byte_range(4..7, "the");
@@ -3309,15 +3426,47 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_lone_cr_joins_the_line_widths() {
+        let mut b = Buffer::from_str("0123456789abcdef\r0123456789abcdefg\n", None);
+        b.refresh_max_line_width();
+        b.cursor = 17;
+        b.backspace();
+        b.refresh_max_line_width();
+        assert_eq!(b.max_line_width, 33);
+    }
+
+    #[test]
     fn max_line_width_ignores_newlines_and_picks_longest() {
-        let b = Buffer::from_str("ab\nlonger-line\nxy\n", None);
-        assert_eq!(b.compute_max_line_width(), 11); // "longer-line"
+        let mut b = Buffer::from_str("ab\nlonger-line\nxy\n", None);
+        b.refresh_max_line_width();
+        assert_eq!(b.max_line_width, 11); // "longer-line"
     }
 
     #[test]
     fn max_line_width_empty_is_zero() {
-        let b = Buffer::new();
-        assert_eq!(b.compute_max_line_width(), 0);
+        let mut b = Buffer::new();
+        b.refresh_max_line_width();
+        assert_eq!(b.max_line_width, 0);
+    }
+
+    #[test]
+    fn max_line_width_follows_edits_without_a_rescan() {
+        let mut b = Buffer::from_str("ab\nlonger-line\nxy\n", None);
+        b.refresh_max_line_width();
+        b.cursor = 0;
+        b.insert("0123456789abc\n");
+        assert_eq!(b.max_line_width, 13);
+        b.undo();
+        b.refresh_max_line_width();
+        assert_eq!(b.max_line_width, 11);
+        let lines: Vec<usize> = (0..b.line_count()).map(|l| b.cols_of_line(l)).collect();
+        assert_eq!(b.line_cols, lines);
+        let (start, end) = (b.rope.line_to_byte(1), b.rope.line_to_byte(2));
+        b.selection = Some(start..end);
+        b.cursor = end;
+        b.backspace();
+        assert_eq!(b.text(), "ab\nxy\n");
+        assert_eq!(b.max_line_width, 2);
     }
 
     #[test]

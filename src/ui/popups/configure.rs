@@ -5,8 +5,6 @@
 // module only renders, and a public `configure_rect` helper is reused by the
 // mouse handler so hit-testing agrees with the drawn geometry (AGENTS §6).
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};

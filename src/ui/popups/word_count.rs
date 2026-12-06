@@ -1,7 +1,5 @@
 // Titled info popup (Word Count, format errors, …).
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;

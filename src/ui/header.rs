@@ -1,8 +1,6 @@
 // Menu bar + file tabs + [+] button.
 // Presentation only.
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -17,6 +15,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(header, area);
 }
 
+#[cfg(test)]
 pub(crate) fn header_line_text(app: &App, width: u16) -> String {
     header_spans(app, width)
         .iter()

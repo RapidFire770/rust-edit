@@ -1,7 +1,5 @@
 // Unsaved changes, etc. Sprint 1+.
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
@@ -29,15 +27,6 @@ pub fn confirm_button_row(popup: Rect) -> u16 {
     popup.y + 1 + 4
 }
 
-/// The two action buttons, as (label, byte-x-start, byte-x-end) in popup-local
-/// coordinates (0 = popup's left border). Used by render and the mouse handler.
-pub fn confirm_button_rects() -> &'static [(&'static str, bool); 2] {
-    &[
-        ("[ Y ] Confirm", true), // true = confirming
-        ("[ N ] Cancel", false), // false = cancelling
-    ]
-}
-
 pub fn render_confirm(f: &mut Frame, area: Rect, theme: &Theme, message: &str, app: &crate::App) {
     let popup = confirm_rect(area, message, app.idun);
     let mut block = Block::default()
@@ -49,9 +38,8 @@ pub fn render_confirm(f: &mut Frame, area: Rect, theme: &Theme, message: &str, a
     }
 
     let labels = ["[ Y ] Confirm", "[ N ] Cancel"];
-    let is_primary = [true, false];
 
-    let mut btn_group = ButtonGroup::new(labels, is_primary);
+    let mut btn_group = ButtonGroup::new(labels);
 
     if app.confirm_selected == 0 {
         btn_group.left();

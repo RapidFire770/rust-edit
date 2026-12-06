@@ -3,8 +3,6 @@
 //! Tokens follow the V2 table. Lines are numbered by the step. The binary
 //! does not call this yet; renumber, the command line, and the dialog do.
 
-#![allow(dead_code)] // wired up by the renumber, CLI, and dialog tasks
-
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 

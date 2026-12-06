@@ -6,8 +6,6 @@
 // Listing logic (`sort_entries`, `filter_hidden`, `read_directory`) is
 // side-effect-free and unit-tested in isolation below.
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -80,21 +78,6 @@ pub fn sort_entries(mut entries: Vec<BrowserEntry>) -> Vec<BrowserEntry> {
     entries
 }
 
-/// Drop dotfile entries unless `show_hidden` is true. Pure.
-///
-/// NOTE: `read_directory` already skips dotfiles at the FS layer when
-/// `show_hidden` is false; this function exists for unit testing the filter
-/// rule in isolation and is not called from the read path.
-pub fn filter_hidden(entries: Vec<BrowserEntry>, show_hidden: bool) -> Vec<BrowserEntry> {
-    if show_hidden {
-        return entries;
-    }
-    entries
-        .into_iter()
-        .filter(|e| !e.name.starts_with('.'))
-        .collect()
-}
-
 /// Sorted children of `cwd`. Dotfiles are omitted unless `show_hidden`.
 /// There is no pinned `..` row.
 ///
@@ -142,19 +125,6 @@ pub fn read_directory(cwd: &Path, show_hidden: bool) -> std::io::Result<Vec<Brow
         sorted.insert(0, parent);
     }
     Ok(sorted)
-}
-
-/// Build a save target: `dir` + filename taken from `current_input`'s
-/// last component, or `fallback_filename` if the input is empty / has none.
-/// Pure — does not touch the filesystem.
-pub fn compose_save_path(dir: &Path, current_input: &str, fallback_filename: &str) -> PathBuf {
-    let trimmed = current_input.trim();
-    let name = Path::new(trimmed)
-        .file_name()
-        .filter(|n| !n.is_empty())
-        .map(|n| n.to_os_string())
-        .unwrap_or_else(|| std::ffi::OsString::from(fallback_filename));
-    dir.join(name)
 }
 
 /// Parent directory shown after `@` in a Recent row. Empty when `path`
@@ -531,12 +501,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
 
     // Footer buttons.
     let labels = app.browser_footer_labels();
-    let is_primary = if app.browser_origin_is_save {
-        [true, false, false, false] // Use folder
-    } else {
-        [false, true, false, false] // Recent/Browse toggle
-    };
-    let mut row = ButtonRow::new(&labels, &is_primary);
+    let mut row = ButtonRow::new(&labels);
     // 0..=3 are buttons; FOCUS_LIST/FOCUS_FILENAME → no button selected.
     if app.browser_button_selected < 4 {
         row.select(Some(app.browser_button_selected));
@@ -605,27 +570,6 @@ mod tests {
             names,
             vec!["Beta", "src", "Apple.txt", "banana.rs", "zebra.txt"]
         );
-    }
-
-    #[test]
-    fn filter_hidden_hides_dotfiles_by_default() {
-        let input = vec![
-            entry(".secret", false),
-            entry("visible.txt", false),
-            entry(".config", true),
-            entry("src", true),
-        ];
-        let out = filter_hidden(input, false);
-        let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
-        // Dotfile dirs are also hidden by default (matches typical file managers).
-        assert_eq!(names, vec!["visible.txt", "src"]);
-    }
-
-    #[test]
-    fn filter_hidden_keeps_everything_when_enabled() {
-        let input = vec![entry(".secret", false), entry("visible.txt", false)];
-        let out = filter_hidden(input, true);
-        assert_eq!(out.len(), 2);
     }
 
     #[test]
@@ -798,35 +742,6 @@ mod tests {
         assert!(!is_valid_save_filename("a\\b"));
         assert!(is_valid_save_filename("notes.md"));
         assert!(is_valid_save_filename("untitled"));
-    }
-
-    #[test]
-    fn compose_save_path_uses_basename_of_typed_path() {
-        let out = compose_save_path(
-            Path::new("/tmp/dest"),
-            "/home/josh/project/main.rs",
-            "untitled",
-        );
-        assert_eq!(out, PathBuf::from("/tmp/dest/main.rs"));
-    }
-
-    #[test]
-    fn compose_save_path_uses_plain_filename() {
-        let out = compose_save_path(Path::new("/tmp/dest"), "notes.md", "untitled");
-        assert_eq!(out, PathBuf::from("/tmp/dest/notes.md"));
-    }
-
-    #[test]
-    fn compose_save_path_falls_back_when_input_empty() {
-        let out = compose_save_path(Path::new("/tmp/dest"), "  ", "untitled");
-        assert_eq!(out, PathBuf::from("/tmp/dest/untitled"));
-    }
-
-    #[test]
-    fn compose_save_path_falls_back_when_input_has_no_filename() {
-        // Path::new("/").file_name() is None
-        let out = compose_save_path(Path::new("/tmp/dest"), "/", "untitled");
-        assert_eq!(out, PathBuf::from("/tmp/dest/untitled"));
     }
 
     #[test]

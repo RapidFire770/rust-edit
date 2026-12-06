@@ -48,8 +48,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     }
 
     let labels = button_labels();
-    let is_primary = [true, false, false];
-    let mut row = ButtonRow::new(&labels, &is_primary);
+    let mut row = ButtonRow::new(&labels);
     row.select(Some(app.reload_selected.min(labels.len() - 1)));
     row.set_hover(app.reload_button_hover);
 

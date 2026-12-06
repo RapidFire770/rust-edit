@@ -8,11 +8,15 @@ use std::ops::Range;
 /// Turn highlight token spans into batched ratatui spans.
 /// Splits only at hscroll, selection edges, and optional absolute-byte clip
 /// (wrapped sub-rows). Never one Span per character unless styles actually differ.
+/// Columns follow `wrap::char_cols`: a tab paints as spaces to the next stop,
+/// counted from the row start, and a tab or wide character cut by `hscroll_cols`
+/// paints its visible columns as spaces. Ratatui would drop the tab outright.
 #[allow(clippy::too_many_arguments)] // clip, selection, and spell marks share one paint loop
 pub fn paint_line_spans(
     highlight: &[Span<'static>],
     line_start_byte: usize,
-    hscroll_chars: usize,
+    hscroll_cols: usize,
+    tab: usize,
     selection: Option<&Range<usize>>,
     selection_style: Style,
     byte_clip: Option<Range<usize>>,
@@ -20,49 +24,52 @@ pub fn paint_line_spans(
     spell_color: Color,
     spell_as_color: bool,
 ) -> Vec<Span<'static>> {
+    let tab = tab.max(1);
     let mut out: Vec<Span<'static>> = Vec::new();
     let mut run = String::new();
     let mut run_style: Option<Style> = None;
     let mut byte_in_line = 0usize;
-    let mut char_in_line = 0usize;
+    let mut col = 0usize;
 
     for sp in highlight {
         for ch in sp.content.chars() {
             let abs_byte = line_start_byte + byte_in_line;
-            let visible = char_in_line >= hscroll_chars
-                && byte_clip
-                    .as_ref()
-                    .is_none_or(|clip| clip.contains(&abs_byte));
-            if visible {
-                let selected = selection.is_some_and(|sel| sel.contains(&abs_byte));
-                let mut style = sp.style;
-                if misspellings.iter().any(|range| range.contains(&abs_byte)) {
-                    style = if spell_as_color {
-                        style.fg(spell_color)
-                    } else {
-                        style
-                            .add_modifier(Modifier::UNDERLINED)
-                            .underline_color(spell_color)
-                    };
-                }
-                if selected {
-                    style = style.patch(selection_style);
-                }
-                match run_style {
-                    Some(prev) if prev != style => {
-                        out.push(Span::styled(std::mem::take(&mut run), prev));
-                        run.push(ch);
-                        run_style = Some(style);
-                    }
-                    Some(_) => run.push(ch),
-                    None => {
-                        run.push(ch);
-                        run_style = Some(style);
-                    }
-                }
-            }
             byte_in_line += ch.len_utf8();
-            char_in_line += 1;
+            if byte_clip
+                .as_ref()
+                .is_some_and(|clip| !clip.contains(&abs_byte))
+            {
+                continue;
+            }
+            let start = col;
+            col += crate::wrap::char_cols(ch, start, tab);
+            if col <= hscroll_cols && start < hscroll_cols {
+                continue;
+            }
+            let selected = selection.is_some_and(|sel| sel.contains(&abs_byte));
+            let mut style = sp.style;
+            if misspellings.iter().any(|range| range.contains(&abs_byte)) {
+                style = if spell_as_color {
+                    style.fg(spell_color)
+                } else {
+                    style
+                        .add_modifier(Modifier::UNDERLINED)
+                        .underline_color(spell_color)
+                };
+            }
+            if selected {
+                style = style.patch(selection_style);
+            }
+            if let Some(prev) = run_style.filter(|prev| *prev != style) {
+                out.push(Span::styled(std::mem::take(&mut run), prev));
+            }
+            run_style = Some(style);
+            if ch == '\t' || start < hscroll_cols {
+                let shown = col - start.max(hscroll_cols);
+                run.extend(std::iter::repeat_n(' ', shown));
+            } else {
+                run.push(ch);
+            }
         }
     }
     if let Some(style) = run_style {
@@ -75,7 +82,7 @@ pub fn paint_line_spans(
     // visible chars produced" the same as an empty highlight: emit a space
     // when selection covers this line's start (skip wrapped continuation rows).
     if out.is_empty()
-        && hscroll_chars == 0
+        && hscroll_cols == 0
         && selection.is_some_and(|sel| sel.contains(&line_start_byte))
         && byte_clip
             .as_ref()
@@ -96,12 +103,64 @@ mod tests {
         Span::styled(text.to_string(), Style::default().fg(color))
     }
 
+    fn text_of(spans: &[Span<'static>]) -> String {
+        spans.iter().map(|sp| sp.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn tab_paints_as_spaces_to_the_next_stop() {
+        let out = paint_line_spans(
+            &[hl("a\tb", Color::Red)],
+            0,
+            0,
+            4,
+            None,
+            Style::default(),
+            None,
+            &[],
+            Color::Red,
+            false,
+        );
+        assert_eq!(text_of(&out), "a   b");
+    }
+
+    #[test]
+    fn hscroll_inside_a_tab_or_wide_char_paints_the_visible_columns() {
+        let tab = paint_line_spans(
+            &[hl("\tx", Color::Red)],
+            0,
+            1,
+            4,
+            None,
+            Style::default(),
+            None,
+            &[],
+            Color::Red,
+            false,
+        );
+        assert_eq!(text_of(&tab), "   x");
+        let wide = paint_line_spans(
+            &[hl("日x", Color::Red)],
+            0,
+            1,
+            4,
+            None,
+            Style::default(),
+            None,
+            &[],
+            Color::Red,
+            false,
+        );
+        assert_eq!(text_of(&wide), " x");
+    }
+
     #[test]
     fn keeps_whole_span_when_no_selection_or_hscroll() {
         let out = paint_line_spans(
             &[hl("fn ", Color::Red), hl("main", Color::Blue)],
             0,
             0,
+            4,
             None,
             Style::default(),
             None,
@@ -121,6 +180,7 @@ mod tests {
             &[hl("fn main()", Color::White)],
             0,
             0,
+            4,
             Some(&sel),
             Style::default().bg(Color::Blue),
             None,
@@ -140,6 +200,7 @@ mod tests {
             &[hl("abcdefghij", Color::White)],
             0,
             4,
+            4,
             None,
             Style::default(),
             None,
@@ -158,6 +219,7 @@ mod tests {
             &[hl("abcdefghij", Color::White)],
             0,
             0,
+            4,
             None,
             Style::default(),
             Some(3..7),
@@ -173,7 +235,18 @@ mod tests {
     fn empty_highlight_emits_selection_space() {
         let sel = 0..1;
         let style = Style::default().bg(Color::Blue);
-        let out = paint_line_spans(&[], 0, 0, Some(&sel), style, None, &[], Color::Red, false);
+        let out = paint_line_spans(
+            &[],
+            0,
+            0,
+            4,
+            Some(&sel),
+            style,
+            None,
+            &[],
+            Color::Red,
+            false,
+        );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].content, " ");
         assert_eq!(out[0].style, style);
@@ -187,6 +260,7 @@ mod tests {
             &[Span::raw("")],
             0,
             0,
+            4,
             Some(&sel),
             style,
             None,
@@ -208,6 +282,7 @@ mod tests {
             &[Span::raw("")],
             0,
             0,
+            4,
             Some(&sel),
             style,
             Some(1..5),
@@ -226,6 +301,7 @@ mod tests {
             &[Span::raw("")],
             0,
             0,
+            4,
             Some(&sel),
             style,
             Some(0..1),
@@ -245,6 +321,7 @@ mod tests {
             &[hl("say teh now", Color::White)],
             0,
             0,
+            4,
             Some(&(0..3)),
             Style::default().bg(Color::Blue),
             None,
@@ -269,6 +346,7 @@ mod tests {
             &[hl("say teh now", Color::White)],
             0,
             0,
+            4,
             None,
             Style::default(),
             None,

@@ -1,8 +1,6 @@
 // Premade palette + RGB slider math for the Themes color picker.
 // Pure data + geometry; no rendering or key handling.
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
@@ -15,7 +13,6 @@ pub const SWATCH_GAP: u16 = 1;
 pub const SLIDER_BAR_W: u16 = 16;
 
 pub struct Swatch {
-    pub label: &'static str,
     pub color: ColorDef,
 }
 
@@ -38,47 +35,25 @@ pub fn premade() -> Vec<Swatch> {
         "cyan",
         "light_cyan",
     ];
+    let rgb = [
+        (178, 34, 34),   // firebrick
+        (255, 136, 0),   // orange
+        (255, 105, 180), // pink
+        (139, 69, 19),   // brown
+        (124, 58, 237),  // purple
+        (0, 128, 128),   // teal
+        (0, 0, 128),     // navy
+        (128, 128, 0),   // olive
+    ];
     let mut out: Vec<Swatch> = named
         .iter()
-        .map(|&label| Swatch {
-            label,
-            color: ColorDef::Named(label.to_string()),
+        .map(|name| Swatch {
+            color: ColorDef::Named(name.to_string()),
         })
         .collect();
-    out.extend([
-        Swatch {
-            label: "firebrick",
-            color: ColorDef::Rgb(178, 34, 34),
-        },
-        Swatch {
-            label: "orange",
-            color: ColorDef::Rgb(255, 136, 0),
-        },
-        Swatch {
-            label: "pink",
-            color: ColorDef::Rgb(255, 105, 180),
-        },
-        Swatch {
-            label: "brown",
-            color: ColorDef::Rgb(139, 69, 19),
-        },
-        Swatch {
-            label: "purple",
-            color: ColorDef::Rgb(124, 58, 237),
-        },
-        Swatch {
-            label: "teal",
-            color: ColorDef::Rgb(0, 128, 128),
-        },
-        Swatch {
-            label: "navy",
-            color: ColorDef::Rgb(0, 0, 128),
-        },
-        Swatch {
-            label: "olive",
-            color: ColorDef::Rgb(128, 128, 0),
-        },
-    ]);
+    out.extend(rgb.iter().map(|&(r, g, b)| Swatch {
+        color: ColorDef::Rgb(r, g, b),
+    }));
     out
 }
 
@@ -185,10 +160,10 @@ mod tests {
     fn palette_has_24_unique_entries() {
         let p = premade();
         assert_eq!(p.len(), 24);
-        let mut labels: Vec<&str> = p.iter().map(|s| s.label).collect();
-        labels.sort();
-        labels.dedup();
-        assert_eq!(labels.len(), 24);
+        let mut colors: Vec<String> = p.iter().map(|s| format!("{:?}", s.color)).collect();
+        colors.sort();
+        colors.dedup();
+        assert_eq!(colors.len(), 24);
     }
 
     #[test]

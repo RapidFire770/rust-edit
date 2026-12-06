@@ -1,12 +1,10 @@
 // Syntect wrapper, language detection, highlight cache. Sprint 1.
 // Returns ratatui Spans for visible window only. See Design Spec §4 and AGENTS.
 
-#![allow(dead_code)]
-
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use syntect::easy::{HighlightLines, ScopeRegionIterator};
-use syntect::highlighting::{FontStyle, HighlightState, ThemeSet};
+use syntect::highlighting::{FontStyle, HighlightState, Highlighter, Theme};
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
 use crate::buffer::Language;
@@ -14,7 +12,8 @@ use crate::idun::{IdunPalette, IdunRole};
 
 pub struct SyntaxHighlighter {
     pub syntax_set: SyntaxSet,
-    pub theme_set: ThemeSet,
+    /// base16-ocean.dark, the one theme the editor uses, dumped by build.rs.
+    pub theme: Theme,
     /// Remap syntect scopes onto named Idun palette colors.
     pub idun: bool,
     pub palette: IdunPalette,
@@ -176,7 +175,11 @@ impl SyntaxHighlighter {
         .expect("embedded syntax packdump");
         Self {
             syntax_set,
-            theme_set: ThemeSet::load_defaults(),
+            theme: syntect::dumps::from_uncompressed_data(include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/theme.packdump"
+            )))
+            .expect("embedded theme packdump"),
             idun: false,
             palette: IdunPalette::builtin(),
         }
@@ -235,6 +238,7 @@ impl SyntaxHighlighter {
         }
     }
 
+    #[cfg(test)]
     /// Highlight a full document (or slice) into lines of styled Spans.
     /// Uses a single `HighlightLines` for the whole text so multi-line syntax
     /// state (block comments, raw strings) carries across lines correctly.
@@ -258,10 +262,11 @@ impl SyntaxHighlighter {
             .syntax_set
             .find_syntax_by_name(syntax_name)
             .unwrap_or_else(|| self.syntax_set.find_syntax_plain_text());
-        let theme = &self.theme_set.themes["base16-ocean.dark"];
+        let theme = &self.theme;
         (syntax, theme)
     }
 
+    #[cfg(test)]
     /// Drive a single `HighlightLines` across a sequence of lines and convert the
     /// syntect output to ratatui `Span`s. Reusing one highlighter (built once per
     /// visible window) avoids the per-line `HighlightLines::new` cost that caused
@@ -313,6 +318,7 @@ impl SyntaxHighlighter {
         out
     }
 
+    #[cfg(test)]
     /// Highlight an ordered window of lines using ONE `HighlightLines`.
     ///
     /// This is the entry point the editor should use for the visible region: it
@@ -330,50 +336,12 @@ impl SyntaxHighlighter {
         self.highlight_lines(lines, &mut highlighter, lang)
     }
 
-    /// Convenience: highlight only a visible window of lines (0-based, count).
-    /// For large buffers we pass only the slice we render.
-    pub fn highlight_visible(
-        &self,
-        full_text: &str,
-        start_line: usize,
-        count: usize,
-        lang: Language,
-    ) -> Vec<Vec<Span<'static>>> {
-        let lines: Vec<&str> = full_text.lines().collect();
-        let end = (start_line + count).min(lines.len());
-        if start_line >= lines.len() {
-            return vec![vec![Span::raw("")]];
-        }
-        self.highlight_window(lines[start_line..end].iter().copied(), lang)
-    }
-
     /// Fresh parse/highlight state for `lang` (before any lines are consumed).
     pub fn initial_snapshot(&self, lang: Language) -> HighlightSnapshot {
         let (syntax, theme) = self.syntax_and_theme(lang);
         let h = HighlightLines::new(syntax, theme);
         let (highlight, parse) = h.state();
         HighlightSnapshot { highlight, parse }
-    }
-
-    /// Highlight `lines[start..start+count]`, carrying parse state from `lines[0..start]`.
-    ///
-    /// Returns `None` if `start` is past the end of `lines`. `start == lines.len()`
-    /// (including `count == 0`) yields `Some(vec![])`.
-    pub fn highlight_range(
-        &self,
-        lines: &[&str],
-        start: usize,
-        count: usize,
-        lang: Language,
-    ) -> Option<Vec<Vec<Span<'static>>>> {
-        if start > lines.len() {
-            return None;
-        }
-        let end = start.saturating_add(count).min(lines.len());
-        let snap = self.initial_snapshot(lang);
-        // Drive from line 0 so prefix state is applied; collect only `[start, end)`.
-        let (spans, _end_state) = self.highlight_slice_from_state(lines, start, 0, end, lang, snap);
-        Some(spans)
     }
 
     /// Drive syntect from `from_line` through `end_line` (exclusive).
@@ -392,26 +360,21 @@ impl SyntaxHighlighter {
             return (Vec::new(), start_state);
         }
         let (_syntax, theme) = self.syntax_and_theme(lang);
-        let mut idun_cursor = self.idun.then(|| {
-            (
-                start_state.parse.clone(),
-                start_state.highlight.path.clone(),
-            )
-        });
-        let mut h = HighlightLines::from_state(theme, start_state.highlight, start_state.parse);
-        let mut out = Vec::new();
         let end = end_line.min(lines.len());
-        for (i, line) in lines.iter().enumerate().take(end).skip(from_line) {
-            let stripped = line.trim_end_matches(['\n', '\r']);
-            let highlighted_line = format!("{}\n", stripped);
-            let ranges = h
-                .highlight_line(&highlighted_line, &self.syntax_set)
-                .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), stripped)]);
-            if let Some((parse, stack)) = idun_cursor.as_mut() {
+        let mut out = Vec::new();
+        if self.idun {
+            // Idun colors come from the scope stack alone. Running syntect's
+            // themed highlighter as well would parse every line a second time
+            // and throw the result away, on the slowest machine we target.
+            let mut parse = start_state.parse;
+            let mut stack = start_state.highlight.path;
+            for (i, line) in lines.iter().enumerate().take(end).skip(from_line) {
+                let stripped = line.trim_end_matches(['\n', '\r']);
+                let highlighted_line = format!("{stripped}\n");
                 let spans = idun_line(
                     self.palette,
-                    parse,
-                    stack,
+                    &mut parse,
+                    &mut stack,
                     &highlighted_line,
                     stripped,
                     &self.syntax_set,
@@ -419,7 +382,18 @@ impl SyntaxHighlighter {
                 if i >= span_start {
                     out.push(spans);
                 }
-            } else if i >= span_start {
+            }
+            let highlight = HighlightState::new(&Highlighter::new(theme), stack);
+            return (out, HighlightSnapshot { highlight, parse });
+        }
+        let mut h = HighlightLines::from_state(theme, start_state.highlight, start_state.parse);
+        for (i, line) in lines.iter().enumerate().take(end).skip(from_line) {
+            let stripped = line.trim_end_matches(['\n', '\r']);
+            let highlighted_line = format!("{stripped}\n");
+            let ranges = h
+                .highlight_line(&highlighted_line, &self.syntax_set)
+                .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), stripped)]);
+            if i >= span_start {
                 out.push(ranges_to_spans(ranges));
             }
         }
@@ -514,41 +488,6 @@ mod tests {
                 joined
             );
         }
-    }
-
-    #[test]
-    fn mid_file_window_matches_full_file_slice() {
-        let sh = SyntaxHighlighter::new();
-        let lines = [
-            "fn before() {}",
-            "/* comment opener",
-            "still inside the block comment",
-            "closer */",
-            "fn after() {}",
-        ];
-        let joined = lines.join("\n");
-        let full = sh.highlight(&joined, Language::Rust);
-        assert_eq!(full.len(), 5);
-
-        // Fresh HighlightLines at line 2 is the CURRENT (buggy) window behavior.
-        let isolated = sh.highlight_window(std::iter::once(lines[2]), Language::Rust);
-        let full_mid_fg = full[2].first().and_then(|s| s.style.fg);
-        let isolated_fg = isolated[0].first().and_then(|s| s.style.fg);
-        assert_ne!(
-            full_mid_fg, isolated_fg,
-            "precondition: starting HighlightLines at the continuation line loses comment state"
-        );
-
-        // The new API must resume from state after lines 0..2.
-        let resumed = sh
-            .highlight_range(lines.as_slice(), 2, 1, Language::Rust)
-            .expect("range in bounds");
-        assert_eq!(resumed.len(), 1);
-        let resumed_fg = resumed[0].first().and_then(|s| s.style.fg);
-        assert_eq!(
-            resumed_fg, full_mid_fg,
-            "resuming from prior parse state must keep the block-comment color"
-        );
     }
 
     #[test]

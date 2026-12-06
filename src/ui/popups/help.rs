@@ -1,8 +1,6 @@
 // Help / keybindings popup. Tabbed: Shortcuts, Languages, About.
 // Pure presentation; tab state lives on App.
 
-#![allow(dead_code)]
-
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -81,7 +79,7 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
             "Edit",
             vec![
                 ("Enter", "Newline + smart indent"),
-                ("Tab", "Insert tab-size spaces at cursor"),
+                ("Tab", "Insert tab-size spaces, or indent a selection"),
                 ("Shift+Tab", "Dedent line / selection"),
                 ("Ctrl+/", "Toggle comment"),
                 ("Backspace / Delete", "Delete char"),
@@ -102,7 +100,7 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                 ),
                 ("n / N", "Next / previous match (in command mode)"),
                 ("r / Enter", "Replace current match"),
-                ("Ctrl+A", "Replace all"),
+                ("Ctrl+A", "Replace all (while Find is open)"),
                 ("Esc", "Close bar"),
             ],
         ),
@@ -147,6 +145,7 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
             "View & Tools",
             vec![
                 ("F1", "Toggle this help"),
+                ("1 / 2 / 3", "Help tab: Shortcuts / Languages / About"),
                 ("Alt+W", "Word count"),
                 ("Alt+Z", "Toggle word wrap"),
                 (
@@ -175,7 +174,6 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                 ("[ / ]", "Narrow or widen the focused panel"),
                 ("Esc", "Leave the list open and return to the editor"),
                 ("Alt+Left / Alt+Right", "Focus the open list on that side"),
-                ("1 / 2 / 3", "Help tab: Shortcuts / Languages / About"),
             ],
         ),
         (
@@ -259,6 +257,7 @@ fn idun_help_rows() -> &'static [Row<'static>] {
     ]
 }
 
+#[cfg(test)]
 fn idun_help_text() -> String {
     idun_help_rows()
         .iter()
@@ -267,56 +266,54 @@ fn idun_help_text() -> String {
         .join("\n")
 }
 
-fn languages_rows() -> Vec<Row<'static>> {
-    vec![
-        ("Bash / Shell", ".sh, .bash, .zsh, .fish"),
-        ("BASIC", ".bas"),
-        ("Batch", ".bat, .cmd"),
-        ("C", ".c, .h"),
-        ("C#", ".cs, .csx"),
-        ("C++", ".cpp, .cc, .cxx, .hpp"),
-        ("Clojure", ".clj, .cljs, .cljc"),
-        ("CSS", ".css"),
-        ("D", ".d, .di"),
-        ("Diff", ".diff, .patch"),
-        ("Erlang", ".erl, .hrl"),
-        ("Go", ".go"),
-        ("Groovy", ".groovy, .gradle"),
-        ("Haskell", ".hs"),
-        ("HTML", ".html, .htm"),
-        ("INI", ".ini, .cfg"),
-        ("Java", ".java"),
-        ("Java Properties", ".properties"),
-        ("JavaScript", ".js, .mjs, .jsx"),
-        ("JSON", ".json"),
-        ("JSONC", ".jsonc"),
-        ("KickAss", ".asm"),
-        ("LaTeX", ".tex, .ltx"),
-        ("Lisp", ".lisp, .el, .scm"),
-        ("Lua", ".lua"),
-        ("Makefile", "Makefile, .mk"),
-        ("Markdown", ".md, .markdown"),
-        ("Objective-C", ".m"),
-        ("Objective-C++", ".mm"),
-        ("OCaml", ".ml, .mli"),
-        ("Perl", ".pl, .pm, .pod"),
-        ("PHP", ".php, .phtml"),
-        ("Python", ".py, .pyw, .pyi"),
-        ("R", ".r"),
-        ("reStructuredText", ".rst, .rest"),
-        ("Ruby", ".rb, .rake, Gemfile"),
-        ("Rust", ".rs"),
-        ("Scala", ".scala, .sbt"),
-        ("SQL", ".sql, .ddl, .dml"),
-        ("Tcl", ".tcl"),
-        ("TeX", ".sty, .cls"),
-        ("TOML", ".toml"),
-        ("TypeScript", ".ts, .tsx"),
-        ("XML", ".xml, .svg, .xsd"),
-        ("YAML", ".yaml, .yml"),
-        ("Zig", ".zig"),
-        ("Plain Text", "(fallback)"),
-    ]
+/// Width of the extension column, so a long list wraps inside the narrowest
+/// help body (58 columns: 2 indent, 17 for the name, 39 for the list).
+const LANGUAGE_EXT_COLS: usize = 38;
+
+/// One row per language from the detection tables, sorted by name. A list
+/// longer than `LANGUAGE_EXT_COLS` continues on rows with an empty name.
+fn languages_rows() -> Vec<(&'static str, String)> {
+    use crate::buffer::{Language, EXTENSIONS, FILE_NAMES};
+    let mut langs: Vec<Language> = Vec::new();
+    for (_, lang) in EXTENSIONS.iter().chain(FILE_NAMES) {
+        if !langs.contains(lang) {
+            langs.push(*lang);
+        }
+    }
+    let name = |lang: Language| match lang {
+        Language::Bash => "Bash / Shell",
+        Language::JavaProperties => "Java Properties",
+        other => other.label(),
+    };
+    langs.sort_by_key(|lang| name(*lang).to_ascii_lowercase());
+    let mut rows = Vec::new();
+    for lang in langs {
+        let items = EXTENSIONS
+            .iter()
+            .filter(|(_, l)| *l == lang)
+            .map(|(ext, _)| format!(".{ext}"))
+            .chain(
+                FILE_NAMES
+                    .iter()
+                    .filter(|(_, l)| *l == lang)
+                    .map(|(file, _)| file.to_string()),
+            );
+        let mut label = name(lang);
+        let mut line = String::new();
+        for item in items {
+            if !line.is_empty() && line.len() + 2 + item.len() > LANGUAGE_EXT_COLS {
+                rows.push((label, format!("{line},")));
+                label = "";
+                line.clear();
+            }
+            if !line.is_empty() {
+                line.push_str(", ");
+            }
+            line.push_str(&item);
+        }
+        rows.push((label, line));
+    }
+    rows
 }
 
 /// Compute the centered popup rect for the help window, mirroring `render`.
@@ -458,7 +455,7 @@ fn help_body_lines(tab: HelpTab, theme: &Theme) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             for (lang, ext) in languages_rows() {
                 let mut row = vec![Span::raw("  "), Span::styled(lang, key_style)];
-                let pad = 16usize.saturating_sub(lang.chars().count());
+                let pad = 17usize.saturating_sub(lang.chars().count());
                 row.push(Span::raw(" ".repeat(pad)));
                 row.push(Span::styled(ext, dim));
                 lines.push(Line::from(row));
@@ -709,10 +706,10 @@ mod tests {
     fn language_rows_fit_the_narrow_help_body() {
         for (name, ext) in languages_rows() {
             assert!(
-                name.chars().count() <= 16,
-                "{name} is wider than the 16-column name"
+                name.chars().count() < 17,
+                "{name} leaves no gap in the 17-column name"
             );
-            let pad = 16usize.saturating_sub(name.chars().count());
+            let pad = 17usize.saturating_sub(name.chars().count());
             let width = 2 + name.chars().count() + pad + ext.chars().count();
             assert!(
                 width <= 58,
@@ -724,8 +721,10 @@ mod tests {
     #[test]
     fn help_lists_basic_and_kickass() {
         let rows = languages_rows();
-        assert!(rows.contains(&("BASIC", ".bas")));
-        assert!(rows.contains(&("KickAss", ".asm")));
+        assert!(rows.contains(&("BASIC", ".bas".to_string())));
+        assert!(rows
+            .iter()
+            .any(|(name, ext)| *name == "KickAss" && ext.contains(".asm")));
         let basic = rows.iter().position(|row| row.0 == "BASIC").unwrap();
         let batch = rows.iter().position(|row| row.0 == "Batch").unwrap();
         let bash = rows.iter().position(|row| row.0 == "Bash / Shell").unwrap();

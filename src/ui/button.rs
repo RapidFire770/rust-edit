@@ -22,16 +22,13 @@ pub enum ButtonState {
 pub struct Button<'a> {
     pub label: &'a str,
     pub state: ButtonState,
-    #[allow(dead_code)]
-    pub is_primary: bool,
 }
 
 impl<'a> Button<'a> {
-    pub fn new(label: &'a str, is_primary: bool) -> Self {
+    pub fn new(label: &'a str) -> Self {
         Self {
             label,
             state: ButtonState::Normal,
-            is_primary,
         }
     }
 }
@@ -44,12 +41,9 @@ pub struct ButtonGroup<'a> {
 }
 
 impl<'a> ButtonGroup<'a> {
-    pub fn new(labels: [&'a str; 2], is_primary: [bool; 2]) -> Self {
+    pub fn new(labels: [&'a str; 2]) -> Self {
         Self {
-            buttons: [
-                Button::new(labels[0], is_primary[0]),
-                Button::new(labels[1], is_primary[1]),
-            ],
+            buttons: [Button::new(labels[0]), Button::new(labels[1])],
             selected_index: 0,
             hovered_index: None,
         }
@@ -100,12 +94,6 @@ impl<'a> ButtonGroup<'a> {
         self.buttons[1].state = ButtonState::Selected;
     }
 
-    #[allow(dead_code)]
-    /// Execute the selected button, returning is_primary flag
-    pub fn select(&mut self) -> bool {
-        self.buttons[self.selected_index].is_primary
-    }
-
     /// Update hover state based on mouse position
     pub fn set_hover(&mut self, index: Option<usize>) {
         self.hovered_index = index;
@@ -132,22 +120,6 @@ impl<'a> ButtonGroup<'a> {
             }
         }
     }
-
-    #[allow(dead_code)]
-    /// Test which button is at the given x coordinate
-    pub fn hit_test(&self, x_start: u16, x: u16, button_widths: [u16; 2]) -> Option<usize> {
-        let btn0_end = x_start + button_widths[0];
-        let btn1_start = btn0_end + 3;
-        let btn1_end = btn1_start + button_widths[1];
-
-        if x >= x_start && x < btn0_end {
-            Some(0)
-        } else if x >= btn1_start && x < btn1_end {
-            Some(1)
-        } else {
-            None
-        }
-    }
 }
 
 /// A button group of arbitrary length. Used by popups that need three or more
@@ -163,16 +135,9 @@ pub struct ButtonRow<'a> {
 
 impl<'a> ButtonRow<'a> {
     /// Caller owns the slice lifetimes; internal `Vec` copies the `Button`s.
-    pub fn new(labels: &[&'a str], is_primary: &[bool]) -> Self {
-        assert!(
-            labels.len() == is_primary.len() && !labels.is_empty(),
-            "ButtonRow needs matching-length, non-empty label/is_primary slices"
-        );
-        let mut buttons: Vec<Button<'a>> = labels
-            .iter()
-            .zip(is_primary.iter())
-            .map(|(l, &p)| Button::new(l, p))
-            .collect();
+    pub fn new(labels: &[&'a str]) -> Self {
+        assert!(!labels.is_empty(), "ButtonRow needs at least one label");
+        let mut buttons: Vec<Button<'a>> = labels.iter().map(|l| Button::new(l)).collect();
         buttons[0].state = ButtonState::Selected;
         Self {
             buttons,
@@ -197,18 +162,6 @@ impl<'a> ButtonRow<'a> {
             cursor = cursor.saturating_add(len);
         }
         ranges
-    }
-
-    /// Move the selection by `delta` positions, wrapping at both ends. Updates
-    /// each button's `state` so a single `render` call reflects the change.
-    /// (Currently exercised only by tests — kept as part of the public API for
-    /// future popups that prefer arrow-key cycling over explicit `select`.)
-    #[allow(dead_code)]
-    pub fn move_cursor(&mut self, delta: i32) {
-        let n = self.buttons.len() as i32;
-        // Euclidean modulo so negative deltas wrap correctly.
-        let new_idx = ((self.selected_index as i32 + delta) % n + n) % n;
-        self.select(Some(new_idx as usize));
     }
 
     /// Select an explicit index. Hover state is preserved independently.
@@ -304,7 +257,7 @@ mod tests {
 
     #[test]
     fn test_button_group_creation() {
-        let group = ButtonGroup::new(["Save", "Cancel"], [true, false]);
+        let group = ButtonGroup::new(["Save", "Cancel"]);
         assert_eq!(group.selected_index, 0);
         assert_eq!(group.hovered_index, None);
         assert_eq!(group.buttons[0].label, "Save");
@@ -313,7 +266,7 @@ mod tests {
 
     #[test]
     fn test_left_navigation() {
-        let mut group = ButtonGroup::new(["Save", "Cancel"], [true, false]);
+        let mut group = ButtonGroup::new(["Save", "Cancel"]);
         group.right();
         group.left();
         assert_eq!(group.selected_index, 0);
@@ -323,7 +276,7 @@ mod tests {
 
     #[test]
     fn test_right_navigation() {
-        let mut group = ButtonGroup::new(["Save", "Cancel"], [true, false]);
+        let mut group = ButtonGroup::new(["Save", "Cancel"]);
         group.right();
         assert_eq!(group.selected_index, 1);
         assert_eq!(group.buttons[0].state, ButtonState::Normal);
@@ -331,16 +284,8 @@ mod tests {
     }
 
     #[test]
-    fn test_select_returns_primary() {
-        let mut group = ButtonGroup::new(["Save", "Cancel"], [true, false]);
-        assert!(group.select());
-        group.right();
-        assert!(!group.select());
-    }
-
-    #[test]
     fn test_hover_state() {
-        let mut group = ButtonGroup::new(["Save", "Cancel"], [true, false]);
+        let mut group = ButtonGroup::new(["Save", "Cancel"]);
         group.set_hover(Some(0));
         assert_eq!(group.hovered_index, Some(0));
         assert_eq!(group.buttons[0].state, ButtonState::Hovered);
@@ -360,7 +305,7 @@ mod button_row_tests {
 
     #[test]
     fn button_row_creation_and_default_selection() {
-        let row = ButtonRow::new(&["A", "B", "C"], &[true, false, false]);
+        let row = ButtonRow::new(&["A", "B", "C"]);
         assert_eq!(row.buttons.len(), 3);
         assert_eq!(row.selected_index, 0);
         assert_eq!(row.hovered_index, None);
@@ -369,23 +314,8 @@ mod button_row_tests {
     }
 
     #[test]
-    fn button_row_move_left_right_wraps() {
-        let mut row = ButtonRow::new(&["A", "B", "C"], &[true, false, false]);
-        row.move_cursor(1);
-        assert_eq!(row.selected_index, 1);
-        row.move_cursor(1);
-        assert_eq!(row.selected_index, 2);
-        // Wrap past the end.
-        row.move_cursor(1);
-        assert_eq!(row.selected_index, 0);
-        // Wrap before the start.
-        row.move_cursor(-1);
-        assert_eq!(row.selected_index, 2);
-    }
-
-    #[test]
     fn button_row_set_hover_clears_others() {
-        let mut row = ButtonRow::new(&["A", "B", "C"], &[true, false, false]);
+        let mut row = ButtonRow::new(&["A", "B", "C"]);
         row.set_hover(Some(2));
         assert_eq!(row.hovered_index, Some(2));
         assert_eq!(row.buttons[2].state, ButtonState::Hovered);
@@ -400,7 +330,7 @@ mod button_row_tests {
     #[test]
     fn button_row_render_smoke() {
         // Just confirm it produces N styled spans + separators without panic.
-        let mut row = ButtonRow::new(&["[ A ]", "[ B ]", "[ C ]"], &[true, false, false]);
+        let mut row = ButtonRow::new(&["[ A ]", "[ B ]", "[ C ]"]);
         row.set_hover(Some(1));
         let _line = row.render(&Theme::dark_red());
     }

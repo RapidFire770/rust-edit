@@ -5,8 +5,32 @@
 //! mode 644 file has that bit set and is still not writable by a normal
 //! user. Open the file for write, without truncating, and let the kernel answer.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
+
+/// A typed path with a leading `~` or `~/` means the home folder, as in a shell.
+pub fn expand_home(typed: &str) -> std::path::PathBuf {
+    let rest = match typed.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => rest.trim_start_matches('/'),
+        _ => return typed.into(),
+    };
+    match std::env::var_os("HOME") {
+        Some(home) => std::path::Path::new(&home).join(rest),
+        None => typed.into(),
+    }
+}
+
+/// Write `bytes` over `path` in place, then wait for the disk.
+/// Writing in place keeps the file's owner, mode, and hard links, which a
+/// temp file plus rename would not (a `sudo` save of `/etc/hosts`, say).
+/// `sync_all` means Save does not report success while the text is still
+/// only in the page cache, so a Pi or cartridge losing power right after a
+/// save keeps the file.
+pub fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
 
 /// `true` when `path` is a regular file and this process can open it for
 /// writing. Does not create or truncate. Missing paths, directories, and
@@ -101,6 +125,21 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn expand_home_reads_a_leading_tilde_only() {
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(
+            super::expand_home("~/a.txt"),
+            std::path::Path::new(&home).join("a.txt")
+        );
+        assert_eq!(super::expand_home("~"), std::path::PathBuf::from(&home));
+        assert_eq!(
+            super::expand_home("~bob/a"),
+            std::path::PathBuf::from("~bob/a")
+        );
+        assert_eq!(super::expand_home("a/~"), std::path::PathBuf::from("a/~"));
+    }
 
     fn scratch(label: &str) -> std::path::PathBuf {
         let n = SystemTime::now()
