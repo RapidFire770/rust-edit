@@ -6960,6 +6960,8 @@ mod tests {
         app.show_file_dialog(true);
         app.file_path_input = path.to_string_lossy().to_string();
         app.close_file_dialog(0);
+        assert!(app.show_confirm, "Save As asks before replacing the file");
+        app.close_confirm(true);
         assert!(app.show_file_dialog, "dialog stays open on save failure");
         assert!(
             app.file_dialog_message.contains("Permission denied")
