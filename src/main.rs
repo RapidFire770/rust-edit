@@ -47,6 +47,10 @@ use crate::buffer::Buffer;
 use crate::ui::find::FindFocus;
 use crate::ui::popups;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// What to do with CLI args before the terminal is initialized.
 #[derive(Debug, PartialEq, Eq)]
 enum Startup {

@@ -77,7 +77,7 @@ regex = "1.13.1"
 unicode-width = "0.2.2"
 ```
 
-> `clap` was removed: `main.rs` parses the few flags by hand. `unicode-width` gives the display width of a character; `wrap::char_cols` is the only caller. The release profile uses `lto = true`, `codegen-units = 1`, and `strip = "debuginfo"` (not `true`: `package.sh` requires `.symtab`).
+> `clap` was removed: `main.rs` parses the few flags by hand. `unicode-width` gives the display width of a character; `wrap::char_cols` is the only caller. `mimalloc` is the global allocator only when `target_env = "musl"` (the Idun build), because musl's malloc is slow; the glibc builds keep the system allocator. The release profile uses `lto = true`, `codegen-units = 1`, and `strip = "debuginfo"` (not `true`: `package.sh` requires `.symtab`).
 
 > `pulldown-cmark` was removed when the markdown preview feature was deleted.
 
