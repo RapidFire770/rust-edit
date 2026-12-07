@@ -81,13 +81,13 @@ Defaults are the current Idun theme. Variable is the exception: it has no color 
 | Spelling | light red | A misspelling's foreground. It replaces the syntax color. |
 | Line number | green | The gutter. The vertical and horizontal scrollbar track, ends, and thumb. |
 | Status | white | The status bar. |
-| Menu | white | Menu labels, file tabs, and dropdown rows and borders. |
-| Selection | white | Selected buffer text, the text-field caret cell, a find match, the active find toggle, the focused popup row, and the focused button. |
-| Chrome | green | Popup borders, titles, unfocused labels, unfocused buttons, and the find bar. |
+| Menu | white | Menu labels, and dropdown rows and borders. |
+| Selection | white | Selected buffer text, the text-field caret cell, a find match, the active find toggle, the focused popup row, the focused button, and the active file tab. |
+| Chrome | green | Popup borders, titles, unfocused labels, unfocused buttons, the find bar, and file tabs that are not active. |
 
 Comment and string checks stay ahead of the other syntax roles. `variable.function` is a function, not a variable.
 
-The menu color covers the dropdown as well as the bar. Unfocused dropdown rows are green today. They become the menu color, and the `>` marks the focused row. That is the one place a single row does not reproduce today's split. Tabs sit on the menu bar and use the menu color.
+The menu color covers the dropdown as well as the bar. Unfocused dropdown rows are green today. They become the menu color, and the `>` marks the focused row. That is the one place a single row does not reproduce today's split. The cartridge draws foreground only, so a black background cannot mark the current file tab. The active tab uses the selection color and the other tabs use chrome.
 
 The scrollbar thumb is white today. It follows the line-number color, track included, so one row owns the gutter and both bars.
 

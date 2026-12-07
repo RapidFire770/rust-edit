@@ -59,16 +59,22 @@ fn header_spans(app: &App, width: u16) -> Vec<Span<'static>> {
     header_spans.push(Span::styled("  ", menu_base_style));
 
     // File tabs — consume layout_tab_strip so overflow paints arrows and keeps
-    // [+] on-screen. The active tab uses the accent background.
+    // [+] on-screen. The desktop active tab uses the accent background. Idun
+    // never sends a background, so the current tab is the selection foreground
+    // and the others are chrome.
     let active_tab_style = if app.idun {
-        idun_header_highlight(theme)
+        theme.selection_style()
     } else {
         Style::default()
             .bg(Color::from(&theme.accent))
             .fg(Color::from(&theme.header_fg))
             .add_modifier(Modifier::BOLD)
     };
-    let inactive_tab_style = menu_base_style;
+    let inactive_tab_style = if app.idun {
+        Style::default().fg(Color::from(&theme.editor_fg))
+    } else {
+        menu_base_style
+    };
     let dim_arrow_style = menu_base_style.add_modifier(Modifier::DIM);
 
     let names = app.tab_names();
@@ -922,8 +928,36 @@ mod tests {
             .iter()
             .find(|s| s.content.as_ref().contains("untitled"))
             .expect("active tab span");
-        assert_eq!(tab.style.bg, Some(Color::Black));
+        assert_eq!(tab.style.fg, app.current_theme().selection_style().fg);
+        assert!(tab.style.bg.is_none());
         assert!(tab.style.add_modifier.is_empty());
+    }
+
+    #[test]
+    fn idun_active_tab_uses_selection_and_other_tabs_use_chrome() {
+        use crate::theme::ColorDef;
+        let mut app = crate::App::new(&[], true);
+        app.theme.selection_bg = ColorDef::Named("lightred".to_string());
+        app.theme.header_fg = ColorDef::Named("yellow".to_string());
+        app.theme.editor_fg = ColorDef::Named("cyan".to_string());
+        app.buffers[0].set_path(std::path::PathBuf::from("one.rs"));
+        app.new_tab();
+        app.buffers[1].set_path(std::path::PathBuf::from("two.rs"));
+        app.active = 0;
+
+        let spans = super::header_spans(&app, 80);
+        let one = spans
+            .iter()
+            .find(|s| s.content.as_ref().contains("one.rs"))
+            .expect("active tab");
+        let two = spans
+            .iter()
+            .find(|s| s.content.as_ref().contains("two.rs"))
+            .expect("inactive tab");
+        assert_eq!(one.style.fg, Some(Color::LightRed));
+        assert_eq!(two.style.fg, Some(Color::Cyan));
+        assert!(one.style.add_modifier.is_empty());
+        assert!(two.style.add_modifier.is_empty());
     }
 
     #[test]
