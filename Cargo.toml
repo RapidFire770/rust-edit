@@ -1,6 +1,6 @@
 [package]
 name = "rust-edit"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 description = "Feature-rich terminal text & code editor (TUI)"
 authors = ["josh"]
@@ -22,7 +22,7 @@ arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 anyhow = "1.0.105"
 regex = "1.13.2"
 spellbook = "0.4.2"
-unicode-width = "0.2.2"
+unicode-width = "0.2.3"
 
 [dev-dependencies]
 pretty_assertions = "1.4"
