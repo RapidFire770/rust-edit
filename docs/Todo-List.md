@@ -67,6 +67,8 @@
   Plan: `docs/superpowers/plans/2026-12-02-goto-line.md`.
 - [x] Tools when editing BASIC files for the C64. 
   - Only appear in tools menu when a .bas file is open.
+- [ ] Make the undo function work more like a proper text and code editor instead of how it currently undoes typed words 1 letter at a time. Currently it feels quicker to just highlight a whole word or multiple words and delete them than it is to use the ctrl+z for undo to try to go back and undo a mistake.
+- [ ] Design a way to update the installed program to a new release from github. Popup when the program starts and tell the user a new version is available and ask if they want to update.
   - Line Renumbering tool, default renumber step of 10, asks the user what step they want before renumbering.
   - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels in the way the VS64 extension for vs code works with labels. Examples for label lines are the diceroll program in `$HOME/Documents/Programming/C64/dice-roll` and for file conversion the programs in `$HOME/Documents/Programming/C64/whisper64-extended` 
   - Conversion tool should be runnable from within the program or just from the command line without opening the full program.
