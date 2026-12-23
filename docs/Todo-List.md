@@ -15,6 +15,7 @@
 - [x] In idun mode the [<] and [>] buttons and cursor key movement option to move a sidebar from one side to the other should be disabled as those sidebars are full screen windows when open so the user cannot actually move them from one side to the other. All the user can see when using the cursor key to move the sidebar is the boarder move from one side of the screen to the other.
 - [x] The left sidebar title bar with the [>][x] buttons stops a column short of the separator next to the editor, while the right sidebar title bar sits flush against its separator. The blank column is the sidebar scrollbar column, which the title bar did not cover on either side.
 - [x] There is no highlight on which tab is currently selected when running in idun mode on the C64 via the idun cartridge. The cartridge draws foreground only, so the active tab uses the selection color and the other tabs use chrome.
+- [ ] Check all popup dialog boxes buttons and text for visual consistency and fix them as some do not have correct spacing from the edges of the popup box so text and buttons are running up against the edges and do not have equal spacing on both sides.
 
 ### Major:
 
