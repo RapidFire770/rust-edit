@@ -35,6 +35,7 @@ It keeps the habits of a desktop editor inside the terminal: several files open 
 - **The mouse and the keyboard both finish the job.** Click tabs, menus, scroll bars, and popup buttons, or use the matching keys.
 - **Desktop editing habits.** Tabs, a menu bar, undo and redo, and the system clipboard.
 - **A home-folder install and an application menu entry.** The menu item is named Rust-Edit and opens in your desktop's default terminal. An update asks before it replaces the copy you already have.
+- **Updates from inside the editor.** When a new version is released, rust-edit offers it at startup and installs it if you say yes.
 - **Themes you can switch or design.** Dark Red, Light, High Contrast, Solarized, Monochrome, and Terminal Green apply as soon as you choose them. You can also build, edit, and delete your own themes.
 - **Find and replace you can type into.** Match case, a regular expression, or a whole word. You type the search, then Tab to the keys that jump between matches.
 - **A prompt when a file changes on disk.** You can reload it, keep your copy, or reload that file quietly for the rest of the session. With **Auto-reload all** turned on, unmodified files reload on their own. rust-edit asks before it replaces a file that has unsaved edits.
@@ -68,7 +69,9 @@ On a 64-bit Raspberry Pi (Pi 3, 4, 5, 400, 500, or Zero 2 W), download `rust-edi
 | Application menu entry | Rust-Edit, opened in your default terminal                 |
 | Menu icon              | `~/.local/share/icons/hicolor/scalable/apps/rust-edit.svg` |
 
-Run `./install.sh` again to update. When a copy is already installed, the script compares versions and asks before replacing it. `./install.sh --yes` answers yes to that prompt, including a reinstall or a downgrade.
+When a newer release is on GitHub, rust-edit says so at startup. **Update** downloads and installs it while you keep working, and the new version runs the next time you start the editor. **Later** asks again at the next start. **Skip this version** waits for the release after it. **Settings → Check for Updates** looks at any time. The check asks GitHub for the newest release and sends nothing about you or your files. Turn it off with **Check for updates** in Configure. It needs `curl` or `wget`, and it works in the copy `install.sh` put in your home folder.
+
+You can also update by hand: unpack the new release and run `./install.sh`. When a copy is already installed, the script compares versions and asks before replacing it. `./install.sh --yes` answers yes to that prompt, including a reinstall or a downgrade.
 
 The menu entry and icon normally live under `~/.local/share`. When `XDG_DATA_HOME` is set, they go there instead.
 
@@ -128,7 +131,7 @@ The menu bar is **File**, **Edit**, **Tools**, and **Settings**. Alt+F, Alt+E, A
 - While Find is open, Ctrl+A replaces every match. While Go to Line is open, Ctrl+A does nothing. Edit → Select All selects the whole file in both cases.
 - **Open** and **Save As** start as a path dialog. A path can start with `~` for your home folder. Save As asks before it replaces a file that already exists. **Browse…** opens the folder listing. On Open, that listing can switch to recent files; each recent row shows `name @ directory`, and a long directory is truncated from the left. Click `[x]`, or press Delete or Backspace, to drop one recent; **Clear** empties the list. Paths that no longer exist are removed when you open the list. On Save As, type a file name and choose **Use folder** to save into the folder you are viewing.
 - **File → Open Project Folder** lists recent project folders the same way, and **Browse** picks another directory. The recent list is kept between sessions.
-- **File → Project Browser** shows or hides that folder's tree. It opens on the left, and Left and Right move it, the same as a symbol list. Enter or a click opens a file or expands a folder. `x` or `[x]` hides the tree and keeps the folder until you quit. `r` reloads the open folders. `[` and `]`, or a drag on the inner edge, resize it. The tree does not reopen on the next start.
+- **File → Project Browser** shows or hides that folder's tree. It opens on the left, and Left and Right move it, the same as a symbol list. Enter or a click opens a file or expands a folder. `x` or `[x]` hides the tree and keeps the folder until you quit. `r` reloads the open folders. `[` and `]`, or a drag on the inner edge, resize it. With the tree focused, `n` makes a new folder, `c` copies the selected file, `m` moves or renames the selected file or folder, and `d` or Delete deletes it. A right click on a row offers the same actions. Paths you type start at the project folder, and naming an existing folder puts the item inside it. Nothing is overwritten. Deleting asks first and is permanent. A file you have open follows a move. The tree does not reopen on the next start.
 - **Tools → Find & Replace** opens the find bar. Tab moves from the query, to the replacement, to the command keys. On the command keys, `n` and `N` move between matches, and `c`, `x`, and `w` toggle case, regular expression, and whole word. Whole word applies to a plain search. A regular expression is the pattern you type.
 - Enter and `r` replace the current match with the replacement as written. While the bar is open, Ctrl+A replaces every match. An empty replacement leaves the text alone. Replace All on a regular expression expands groups such as `$1`, and follows the case toggle like the search does.
 - **Tools → Go to Line** opens a one-row bar. Type a line number, counting from 1, and press Enter or click `[ Go ]`. The caret moves to the start of that line and the bar closes. A missing line leaves the bar open and shows `No such line`. Esc closes it. The desktop shortcut is Ctrl+G. On the Idun terminal the Tools item opens it, and Ctrl+G stays help.
@@ -136,10 +139,11 @@ The menu bar is **File**, **Edit**, **Tools**, and **Settings**. Alt+F, Alt+E, A
 - **Tools → Word Count** (Alt+W) reports words, characters, and lines for the file. A selection adds the same word and character counts for that span.
 - **Tools → Function List** and **Tools → Variables List** open a panel of names in the current file. There is no shortcut to open one. Enter or a click jumps to the name. Esc leaves the panel open and returns to the editor. Alt+Left and Alt+Right focus the open list on that side. The header of that list uses the accent background while it has the keyboard. `x` or `[x]` closes it. Left and Right move the focused list to that side. With that panel focused, `[` narrows it and `]` widens it by one column. Drag the vertical bar on its inner edge to resize it with the mouse. The two lists stay open together only on opposite sides. Rust, Python, Go, JavaScript, TypeScript, Java, C#, C, and C++ are scanned. Another kind of file says it has no symbol list.
 - When the active file is `.bas`, Tools shows **Renumber Lines** and **Compile to PRG**. Renumber asks for a step, filled in as 10. Compile asks for a path, a step filled in as 10, and whether to strip `REM`. The source stays as it is. `rust-edit --bas2prg file.bas` compiles with step 10 and keeps comments. `--step` and `--strip-rem` change that. `-o` sets the output path.
-- **Settings → Configure** sets tab size, word wrap, line numbers, syntax highlighting, spellcheck, and whether unmodified files reload on their own.
+- **Settings → Configure** sets tab size, word wrap, line numbers, syntax highlighting, spellcheck, whether unmodified files reload on their own, and whether to look for updates at startup.
 - **Tools → Toggle Syntax Highlighting** is the same switch as in Configure. Turning color off helps on a slow machine or a very large file.
 - **Tools → Toggle Spellcheck** is the same switch. While it is on, misspelled words keep their syntax color and gain a red underline, and a word you are still typing is underlined after a brief pause or as soon as you leave it. In code, that mark is limited to comments and strings. Markdown, plain text, and reStructuredText check the writing and skip fenced code. Put the cursor on a marked word and press F7, or choose **Tools → Spelling (F7)**. Pick a suggestion with the keyboard or a click. **Add word** saves it in `dictionary.txt` next to `config.toml`. **Tools → Dictionary** lists those words. **Add** and **Edit** open a text box on top of the list. Delete, Backspace, or `[x]` removes a word. **Ignore** hides that spelling until you quit. Spellcheck uses the SCOWL American English word list.
 - **Settings → Themes** applies a built-in theme or edits a custom one. The editor redraws with the new colors immediately.
+- **Settings → Check for Updates** looks for a new release (see [Install](#install)).
 - **Settings → Help** is the same window as F1: Shortcuts, Languages, and About.
 
 Enter keeps the indentation of the current line, and adds one more level when that line ends in `{`, `[`, `(`, or `:`. Tab inserts spaces at the cursor. The number of spaces is your tab size. A tab character already in a file lines up at the next tab stop, and wide characters such as CJK text and emoji take two columns. A selection indents with Tab and dedents with Shift+Tab.
@@ -190,11 +194,13 @@ Ctrl+/ comments or uncomments the current line, or the selected lines.
 
 JSON, Diff, reStructuredText, and plain text have no comment syntax. The status bar says so.
 
+Ctrl+Z takes back one word at a time while you type. A run of Backspace or Delete, a paste, and a deleted selection each come back in one step.
+
 Shift with the arrow keys, Home, End, Page Up, or Page Down extends the selection. Page Up and Page Down move by a page. With word wrap on, Up and Down move through each wrapped row of a long line. Alt+H and Alt+L scroll sideways.
 
 ## Mouse
 
-Click a tab to switch to it. Middle-click a tab to close it. Click `[+]` for a new tab. When the tab strip overflows, click `[<]` and `[>]`, or roll the wheel over the tabs.
+Click a tab to switch to it. Middle-click a tab to close it. Right-click a row of the project tree to copy, move, or delete it, or to make a folder. Click `[+]` for a new tab. When the tab strip overflows, click `[<]` and `[>]`, or roll the wheel over the tabs.
 
 Click in the text to place the cursor, and drag to select. The wheel scrolls vertically. Shift and the wheel scroll horizontally. Drag the scroll bars to move through a long file or a long line. The horizontal bar shows up when word wrap is off and a line is wider than the window.
 
@@ -212,6 +218,7 @@ rust-edit starts from these defaults. Changing a setting, or opening a file, wri
 | Auto-reload all     | Off                   | `auto_reload_all`      |
 | Spellcheck          | Off                   | `spellcheck`           |
 | Syntax highlighting | On                    | `syntax_highlighting`  |
+| Check for updates   | On                    | `check_updates`        |
 | Theme               | Dark Red              | `theme` = `"dark-red"` |
 | Idun layout         | Auto                  | `idun`                 |
 

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::theme::Theme;
 use crate::ui::button::{idun_button_line, ButtonRow};
+use crate::ui::layout::{popup_lines, popup_text};
 use crate::ui::scrollbar::{self, OverflowBar};
 
 /// Number of lines rendered above the list body (hint + blank separator).
@@ -201,7 +202,7 @@ pub fn file_browser_rect(area: Rect, idun: bool) -> Rect {
     if idun {
         return area;
     }
-    let w = (area.width * 4 / 5).clamp(50, 96);
+    let w = (area.width * 4 / 5).clamp(68, 96);
     let h = (area.height * 7 / 10).clamp(16, 40);
     let x = area.width.saturating_sub(w) / 2;
     let y = area.height.saturating_sub(h) / 2;
@@ -285,21 +286,16 @@ pub fn list_click_is_scrollbar(
 pub const RECENT_CLEAR_LABEL: &str = "[x]";
 pub const RECENT_CLEAR_COLS: usize = 3;
 
-/// Exclusive screen-x range of the `[x]` glyph on a Recent row.
-/// When the list overflows, the range ends at the scrollbar column so the
-/// two hit-tests never overlap.
-pub fn recent_clear_x_range(popup: Rect, overflowing: bool) -> (u16, u16) {
-    let inner_end_exclusive = if overflowing {
-        popup.x + popup.width.saturating_sub(2) // scrollbar col
-    } else {
-        popup.x + popup.width.saturating_sub(1) // right border
-    };
-    let start = inner_end_exclusive.saturating_sub(RECENT_CLEAR_COLS as u16);
-    (start, inner_end_exclusive)
+/// Exclusive screen-x range of the `[x]` glyph on a Recent row. It ends at the
+/// text edge, so it never overlaps the scrollbar.
+pub fn recent_clear_x_range(popup: Rect) -> (u16, u16) {
+    let text = popup_text(popup);
+    let end = text.x + text.width;
+    (end.saturating_sub(RECENT_CLEAR_COLS as u16), end)
 }
 
-pub fn recent_row_click_is_clear(x: usize, popup: Rect, overflowing: bool) -> bool {
-    let (start, end) = recent_clear_x_range(popup, overflowing);
+pub fn recent_row_click_is_clear(x: usize, popup: Rect) -> bool {
+    let (start, end) = recent_clear_x_range(popup);
     x >= start as usize && x < end as usize
 }
 
@@ -368,14 +364,11 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
             BrowserMode::Dir if app.browser_origin_is_save => {
                 "Enter dir: Enter/→/l   Tab: Name field / buttons   Esc: back"
             }
-            BrowserMode::Dir => {
-                "Enter dir: Enter/→/l   Up: Backspace/←/h/-   \
-                             Toggle hidden: Ctrl+H   Tab: footer buttons"
-            }
+            BrowserMode::Dir => "Enter: open   Backspace: up   Ctrl+H: hidden   Tab: buttons",
             BrowserMode::Recent => "Enter: open   Del/Bksp/[x]: remove   [Clear]: all   Esc: back",
         }
     };
-    lines.push(Line::from(Span::styled(hint, dim)));
+    lines.push(Line::from(Span::styled(format!("  {hint}"), dim)));
     lines.push(Line::from(""));
 
     let reserve_name = app.browser_origin_is_save;
@@ -383,19 +376,22 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
     let body_h = list_end.saturating_sub(list_start).max(1);
 
     if let Some(err) = &app.browser_error {
-        lines.push(Line::from(Span::styled(
-            format!(" Error: {} ", err),
-            Style::default()
-                .fg(Color::from(&theme.editor_bg))
-                .bg(Color::Red),
-        )));
+        lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(
+                format!("Error: {err}"),
+                Style::default()
+                    .fg(Color::from(&theme.editor_bg))
+                    .bg(Color::Red),
+            ),
+        ]));
     } else if app.browser_entries.is_empty() {
         let msg = match app.browser_mode {
             BrowserMode::Dir => "(empty directory)",
             BrowserMode::Recent if app.idun => "(no recent files yet)",
             BrowserMode::Recent => "(no recent files yet — open or save a file first)",
         };
-        lines.push(Line::from(Span::styled(msg, dim)));
+        lines.push(Line::from(Span::styled(format!("  {msg}"), dim)));
     } else {
         // Scroll is derived from the selection via the shared `compute_scroll`
         // helper — the click handler uses the same function, so a screen row
@@ -406,19 +402,12 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
 
         let show_from = scroll;
         let show_to = (show_from + body_h).min(app.browser_entries.len());
-        let overflowing =
-            list_overflow_bar(app.browser_entries.len(), sel, popup, reserve_name).overflowing();
-        let inner_w = popup.width.saturating_sub(2) as usize;
         let clear_reserve = if app.browser_mode == BrowserMode::Recent {
             RECENT_CLEAR_COLS + 1
         } else {
             0
         };
-        let name_budget = if overflowing {
-            inner_w.saturating_sub(3 + clear_reserve) // marker + space + scrollbar
-        } else {
-            inner_w.saturating_sub(2 + clear_reserve)
-        };
+        let name_budget = (popup_text(popup).width as usize).saturating_sub(clear_reserve);
 
         for i in show_from..show_to {
             let entry = &app.browser_entries[i];
@@ -453,14 +442,8 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
             } else {
                 base
             };
-            let marker = if app.idun && is_sel {
-                ">"
-            } else if entry.is_dir {
-                "/"
-            } else {
-                " "
-            };
-            let mut spans = vec![Span::styled(marker, dim), Span::raw(" ")];
+            let marker = if app.idun && is_sel { "> " } else { "  " };
+            let mut spans = vec![Span::styled(marker, dim)];
             if app.browser_mode == BrowserMode::Recent {
                 let pad = name_budget.saturating_sub(name.chars().count());
                 let clear_style = if is_hover || is_sel { accent } else { dim };
@@ -485,9 +468,10 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
         let focused = app.browser_button_selected == FOCUS_FILENAME;
         let name_style = if focused { selection_bg } else { dim };
         let caret_style = crate::ui::text_field::caret_cell_style(theme);
-        let inner = (popup.width.saturating_sub(2)) as usize;
-        let field_w = inner.saturating_sub(" Name: ".chars().count()).max(1);
-        let mut spans = vec![Span::styled(" Name: ", dim)];
+        let field_w = (popup_text(popup).width as usize)
+            .saturating_sub("Name: ".len())
+            .max(1);
+        let mut spans = vec![Span::styled("  Name: ", dim)];
         spans.extend(crate::ui::text_field::field_spans(
             &app.browser_filename,
             app.browser_filename.chars().count(),
@@ -513,16 +497,15 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &crate::App) {
         let sel = (app.browser_button_selected < 4).then_some(app.browser_button_selected);
         idun_button_line(&labels, sel, theme)
     } else {
-        row.render(theme)
+        row.render(theme, popup.width)
     };
     lines.push(footer_line);
 
-    let para = Paragraph::new(lines)
-        .block(block)
-        .style(Style::default().fg(Color::from(&theme.editor_fg)));
+    let para = Paragraph::new(lines).style(Style::default().fg(Color::from(&theme.editor_fg)));
 
     f.render_widget(Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    f.render_widget(para, popup_lines(popup));
 
     let bar = list_overflow_bar(
         app.browser_entries.len(),
@@ -893,34 +876,21 @@ mod tests {
     }
 
     #[test]
-    fn recent_clear_x_range_sits_left_of_right_border_when_list_fits() {
-        let popup = Rect::new(10, 5, 60, 20);
-        let (start, end) = recent_clear_x_range(popup, false);
-        // inner last col = 10 + 60 - 2 = 68; [x] is 3 cols ending there inclusive
+    fn recent_clear_x_range_ends_at_the_text_edge_left_of_the_scrollbar() {
+        let popup = file_browser_rect(Rect::new(0, 0, 80, 24), false);
+        let (start, end) = recent_clear_x_range(popup);
         assert_eq!(end - start, RECENT_CLEAR_COLS as u16);
-        assert_eq!(end, popup.x + popup.width - 1); // exclusive end = right border
-    }
-
-    #[test]
-    fn recent_clear_x_range_sits_left_of_scrollbar_when_overflowing() {
-        let popup = Rect::new(10, 5, 60, 20);
-        let (start, end) = recent_clear_x_range(popup, true);
-        let sb = list_scrollbar_rect(popup, false);
-        assert_eq!(end, sb.x);
-        assert_eq!(end - start, RECENT_CLEAR_COLS as u16);
+        assert_eq!(end, popup.x + popup.width - 3);
+        assert!(end <= list_scrollbar_rect(popup, false).x);
     }
 
     #[test]
     fn recent_row_click_is_clear_only_on_the_x_glyph() {
         let popup = Rect::new(10, 5, 60, 20);
-        let (start, end) = recent_clear_x_range(popup, false);
-        assert!(recent_row_click_is_clear(start as usize, popup, false));
-        assert!(recent_row_click_is_clear((end - 1) as usize, popup, false));
-        assert!(!recent_row_click_is_clear(
-            (start - 1) as usize,
-            popup,
-            false
-        ));
-        assert!(!recent_row_click_is_clear(end as usize, popup, false));
+        let (start, end) = recent_clear_x_range(popup);
+        assert!(recent_row_click_is_clear(start as usize, popup));
+        assert!(recent_row_click_is_clear((end - 1) as usize, popup));
+        assert!(!recent_row_click_is_clear((start - 1) as usize, popup));
+        assert!(!recent_row_click_is_clear(end as usize, popup));
     }
 }

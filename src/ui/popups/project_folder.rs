@@ -8,7 +8,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::{idun_button_line, ButtonRow};
+use crate::ui::button::{button_line, idun_button_line, ButtonRow};
+use crate::ui::layout::{popup_lines, popup_text};
 use crate::ui::popups::file_browser::{
     self, format_recent_label, format_recent_label_ending, recent_parent_display,
     recent_row_click_is_clear, BrowserEntry,
@@ -103,35 +104,36 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
 
     let (list_start, list_end) = file_browser::list_area(popup, false);
     let body_h = list_end.saturating_sub(list_start).max(1);
-    let inner_w = popup.width.saturating_sub(2) as usize;
-    let overflowing = state.entries.len() > body_h;
     let clear_reserve = if state.mode == PickerMode::Recent {
         file_browser::RECENT_CLEAR_COLS + 1
     } else {
         0
     };
-    let name_budget = inner_w.saturating_sub(clear_reserve + usize::from(overflowing));
+    let name_budget = (popup_text(popup).width as usize).saturating_sub(clear_reserve);
 
     let mut lines: Vec<Line> = Vec::new();
     let hint = match state.mode {
         PickerMode::Recent => "Enter: open   Del/Bksp/[x]: remove   Esc: cancel",
         PickerMode::Browse => "Enter: open dir   Ctrl+H: hidden   Esc: cancel",
     };
-    lines.push(Line::from(Span::styled(hint, dim)));
+    lines.push(Line::from(Span::styled(format!("  {hint}"), dim)));
     lines.push(Line::from(""));
 
     if let Some(err) = &state.error {
         let clip = if idun { '>' } else { '…' };
-        lines.push(Line::from(Span::styled(
-            file_browser::format_recent_label_ending(err, "", name_budget.max(1), clip),
-            error_style,
-        )));
+        lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(
+                file_browser::format_recent_label_ending(err, "", name_budget.max(1), clip),
+                error_style,
+            ),
+        ]));
     } else if state.entries.is_empty() {
         let msg = match state.mode {
             PickerMode::Recent => "(no recent project folders)",
             PickerMode::Browse => "(empty directory)",
         };
-        lines.push(Line::from(Span::styled(msg, dim)));
+        lines.push(Line::from(Span::styled(format!("  {msg}"), dim)));
     } else {
         let scroll = file_browser::compute_scroll(state.selected, body_h)
             .min(state.entries.len().saturating_sub(1));
@@ -173,7 +175,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
             } else {
                 dim
             };
-            lines.push(Line::from(Span::styled(text, style)));
+            lines.push(Line::from(vec![Span::raw("  "), Span::styled(text, style)]));
         }
     }
 
@@ -182,31 +184,15 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, state: &PickerState, idu
         lines.push(Line::from(""));
     }
     let labels = footer_labels(state.mode);
-    let mut row = ButtonRow::new(labels);
-    if state.button < labels.len() {
-        row.select(Some(state.button));
-    } else {
-        for button in &mut row.buttons {
-            button.state = crate::ui::button::ButtonState::Normal;
-        }
-    }
+    let active = (state.button < labels.len()).then_some(state.button);
     let footer = if idun {
-        let sel = (state.button < labels.len()).then_some(state.button);
-        idun_button_line(labels, sel, theme)
+        idun_button_line(labels, active, theme)
     } else {
-        row.render(theme)
+        button_line(labels, active, popup.width, theme)
     };
     lines.push(footer);
 
-    let inner = Rect::new(
-        popup.x.saturating_add(1),
-        popup.y.saturating_add(1),
-        popup.width.saturating_sub(2),
-        popup.height.saturating_sub(2),
-    );
-    if inner.width > 0 && inner.height > 0 {
-        f.render_widget(Paragraph::new(lines).style(dim), inner);
-    }
+    f.render_widget(Paragraph::new(lines).style(dim), popup_lines(popup));
 }
 
 /// Footer button under `x`, if the click is on the footer row.
@@ -216,7 +202,7 @@ pub fn footer_button_at(x: u16, y: u16, area: Rect, mode: PickerMode, idun: bool
         return None;
     }
     let labels = footer_labels(mode);
-    let ranges = ButtonRow::button_x_ranges(popup.x.saturating_add(1), labels);
+    let ranges = ButtonRow::button_x_ranges(popup, labels, idun);
     ranges
         .iter()
         .position(|(start, end)| x >= *start && x < *end)
@@ -236,9 +222,9 @@ pub fn list_row_at(y: u16, area: Rect, selected: usize, idun: bool) -> Option<us
     file_browser::list_index_at(y as usize, (start, end), selected)
 }
 
-pub fn recent_x_is_clear(x: u16, area: Rect, overflowing: bool, idun: bool) -> bool {
+pub fn recent_x_is_clear(x: u16, area: Rect, idun: bool) -> bool {
     let popup = file_browser::file_browser_rect(area, idun);
-    recent_row_click_is_clear(x as usize, popup, overflowing)
+    recent_row_click_is_clear(x as usize, popup)
 }
 
 #[cfg(test)]

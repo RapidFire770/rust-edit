@@ -1,10 +1,12 @@
 // Button component for dialog popups. Provides consistent button rendering,
 // hover states, and keyboard navigation support.
 
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::theme::Theme;
+use crate::ui::layout::POPUP_PAD;
 
 /// State of a button for visual feedback
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,35 +51,14 @@ impl<'a> ButtonGroup<'a> {
         }
     }
 
-    /// Render the button group as a single line with styled buttons
-    pub fn render(&self, theme: &Theme) -> Line<'a> {
-        let accent_bold = Style::default()
-            .fg(Color::from(&theme.accent))
-            .add_modifier(Modifier::BOLD);
-
-        let dim = Style::default().fg(Color::from(&theme.editor_fg));
-
-        let btn0_style = self.button_style(&self.buttons[0], &accent_bold, &dim);
-        let btn1_style = self.button_style(&self.buttons[1], &accent_bold, &dim);
-
-        Line::from(vec![
-            Span::raw("  "),
-            Span::styled(self.buttons[0].label, btn0_style),
-            Span::raw("   "),
-            Span::styled(self.buttons[1].label, btn1_style),
-        ])
-    }
-
-    fn button_style<'b>(
-        &self,
-        button: &Button<'a>,
-        accent_bold: &'b Style,
-        dim: &'b Style,
-    ) -> Style {
-        match button.state {
-            ButtonState::Selected | ButtonState::Hovered => *accent_bold,
-            ButtonState::Normal => *dim,
-        }
+    /// Render the buttons centered in a popup `popup_w` columns wide.
+    pub fn render(&self, theme: &Theme, popup_w: u16) -> Line<'static> {
+        button_line(
+            &[self.buttons[0].label, self.buttons[1].label],
+            active_button(&self.buttons),
+            popup_w,
+            theme,
+        )
     }
 
     /// Select the left button (index 0)
@@ -146,20 +127,21 @@ impl<'a> ButtonRow<'a> {
         }
     }
 
-    /// Compute the `(start_x, end_x)` screen column range of each button,
-    /// assuming the row starts at `x_start` and buttons are separated by the
-    /// same spacing [`ButtonRow::render`] uses (2 leading spaces, 3 between).
-    /// Used by mouse hit-testing so hover and click agree with the renderer.
-    pub fn button_x_ranges(x_start: u16, labels: &[&str]) -> Vec<(u16, u16)> {
+    /// Screen columns `(start, end)` of each footer button in `popup`.
+    /// [`button_line`] and [`idun_button_line`] paint the same columns, so
+    /// hover and click agree with the renderer.
+    pub fn button_x_ranges(popup: Rect, labels: &[&str], idun: bool) -> Vec<(u16, u16)> {
+        let (lead, gap) = if idun {
+            (POPUP_PAD, BUTTON_GAP)
+        } else {
+            footer_spacing(popup.width, labels)
+        };
         let mut ranges = Vec::with_capacity(labels.len());
-        let mut cursor = x_start.saturating_add(2); // leading "  "
-        for (i, label) in labels.iter().enumerate() {
-            if i > 0 {
-                cursor = cursor.saturating_add(3); // gap "   "
-            }
-            let len = label.chars().count() as u16;
-            ranges.push((cursor, cursor.saturating_add(len)));
-            cursor = cursor.saturating_add(len);
+        let mut cursor = popup.x.saturating_add(1).saturating_add(lead);
+        for label in labels {
+            let end = cursor.saturating_add(label.chars().count() as u16);
+            ranges.push((cursor, end));
+            cursor = end.saturating_add(gap);
         }
         ranges
     }
@@ -197,33 +179,65 @@ impl<'a> ButtonRow<'a> {
         }
     }
 
-    /// Render the row as a single `Line` with two leading spaces and three
-    /// spaces between each button. Selected/hovered buttons use accent+bold;
-    /// the rest use the dim editor foreground.
-    pub fn render(&self, theme: &Theme) -> Line<'a> {
-        let accent_bold = Style::default()
-            .fg(Color::from(&theme.accent))
-            .add_modifier(Modifier::BOLD);
-        let dim = Style::default().fg(Color::from(&theme.editor_fg));
-
-        let mut spans: Vec<Span<'a>> = Vec::with_capacity(self.buttons.len() * 2 + 1);
-        spans.push(Span::raw("  "));
-        for (i, b) in self.buttons.iter().enumerate() {
-            if i > 0 {
-                spans.push(Span::raw("   "));
-            }
-            let style = match b.state {
-                ButtonState::Selected | ButtonState::Hovered => accent_bold,
-                ButtonState::Normal => dim,
-            };
-            spans.push(Span::styled(b.label, style));
-        }
-        Line::from(spans)
+    /// Render the buttons centered in a popup `popup_w` columns wide.
+    pub fn render(&self, theme: &Theme, popup_w: u16) -> Line<'static> {
+        let labels: Vec<&str> = self.buttons.iter().map(|b| b.label).collect();
+        button_line(&labels, active_button(&self.buttons), popup_w, theme)
     }
 }
 
+/// Columns between two footer buttons.
+const BUTTON_GAP: u16 = 3;
+
+fn active_button(buttons: &[Button]) -> Option<usize> {
+    buttons.iter().position(|b| b.state != ButtonState::Normal)
+}
+
+/// Columns a footer needs, padding and borders included.
+pub fn footer_popup_width(labels: &[&str]) -> u16 {
+    let text: usize = labels.iter().map(|l| l.chars().count()).sum();
+    let gaps = labels.len().saturating_sub(1) as u16 * BUTTON_GAP;
+    text as u16 + gaps + 2 * POPUP_PAD + 2
+}
+
+/// `(lead, gap)` that center the buttons between the popup's borders. The gap
+/// closes up on a narrow terminal so the last button stays inside the popup.
+fn footer_spacing(popup_w: u16, labels: &[&str]) -> (u16, u16) {
+    let inner = popup_w.saturating_sub(2);
+    let text = labels.iter().map(|l| l.chars().count()).sum::<usize>() as u16;
+    let gaps = labels.len().saturating_sub(1) as u16;
+    let room = inner.saturating_sub(text + 2 * POPUP_PAD);
+    let gap = (room / gaps.max(1)).clamp(1, BUTTON_GAP);
+    (inner.saturating_sub(text + gap * gaps) / 2, gap)
+}
+
+/// Desktop dialog footer. The active button is accent and bold.
+pub fn button_line(
+    labels: &[&str],
+    active: Option<usize>,
+    popup_w: u16,
+    theme: &Theme,
+) -> Line<'static> {
+    let accent_bold = Style::default()
+        .fg(Color::from(&theme.accent))
+        .add_modifier(Modifier::BOLD);
+    let dim = Style::default().fg(Color::from(&theme.editor_fg));
+    let (lead, gap) = footer_spacing(popup_w, labels);
+
+    let mut spans = vec![Span::raw(" ".repeat(lead as usize))];
+    for (i, label) in labels.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw(" ".repeat(gap as usize)));
+        }
+        let style = if active == Some(i) { accent_bold } else { dim };
+        spans.push(Span::styled((*label).to_string(), style));
+    }
+    Line::from(spans)
+}
+
 /// Idun (C64) dialog footer: `>` replaces the space before the selected label.
-/// Spacing matches [`ButtonRow::render`] / [`ButtonRow::button_x_ranges`].
+/// The row starts at the text column. Spacing matches
+/// [`ButtonRow::button_x_ranges`].
 pub fn idun_button_line(labels: &[&str], selected: Option<usize>, theme: &Theme) -> Line<'static> {
     let accent = Style::default().fg(Color::from(&theme.accent));
     let dim = Style::default().fg(Color::from(&theme.editor_fg));
@@ -332,7 +346,39 @@ mod button_row_tests {
         // Just confirm it produces N styled spans + separators without panic.
         let mut row = ButtonRow::new(&["[ A ]", "[ B ]", "[ C ]"]);
         row.set_hover(Some(1));
-        let _line = row.render(&Theme::dark_red());
+        let _line = row.render(&Theme::dark_red(), 40);
+    }
+
+    #[test]
+    fn painted_buttons_sit_on_the_hit_test_columns() {
+        let labels = ["[ Up ]", "[ Use folder ]", "[ Cancel ]"];
+        for (width, idun) in [(80, true), (80, false), (45, false), (38, false)] {
+            let popup = Rect::new(4, 2, width, 9);
+            let line = if idun {
+                idun_button_line(&labels, None, &Theme::idun())
+            } else {
+                button_line(&labels, None, width, &Theme::dark_red())
+            };
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            for (label, (start, end)) in labels
+                .iter()
+                .zip(ButtonRow::button_x_ranges(popup, &labels, idun))
+            {
+                let from = (start - popup.x - 1) as usize;
+                let to = (end - popup.x - 1) as usize;
+                assert_eq!(text.get(from..to), Some(*label), "width {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn footer_popup_width_leaves_the_padding_on_both_sides() {
+        let labels = ["[ Up ]", "[ Cancel ]"];
+        let popup = Rect::new(0, 0, footer_popup_width(&labels), 9);
+        let ranges = ButtonRow::button_x_ranges(popup, &labels, false);
+        assert_eq!(ranges[0].0, 1 + POPUP_PAD);
+        assert_eq!(ranges[1].0 - ranges[0].1, BUTTON_GAP);
+        assert_eq!(ranges[1].1, popup.width - 1 - POPUP_PAD);
     }
 
     #[test]

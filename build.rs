@@ -8,6 +8,11 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
+    // The updater picks the release archive built for this triple.
+    println!(
+        "cargo:rustc-env=RUST_EDIT_TARGET={}",
+        env::var("TARGET").expect("TARGET")
+    );
     println!("cargo:rerun-if-changed=assets/syntaxes");
     let dir = Path::new("assets/syntaxes");
     let mut paths: Vec<_> = fs::read_dir(dir)

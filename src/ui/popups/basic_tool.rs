@@ -1,8 +1,6 @@
 //! Renumber Lines and Compile to PRG. One dialog, two heights.
 //!
 //! Renumber is 62×9. Compile is 62×11. Idun uses the whole terminal.
-//! Button columns are shared: Cancel sits after `[ Renumber ]`, so Compile's
-//! shorter label does not move the hit target.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -11,8 +9,12 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::idun_button_line;
-use crate::ui::text_field::{caret_cell_style, field_scroll, field_spans};
+use crate::ui::button::{button_line, idun_button_line, ButtonRow};
+use crate::ui::layout::{popup_lines, popup_text};
+use crate::ui::text_field::{
+    backspace_str, caret_cell_style, caret_in_field, contains_field, delete_str, field_spans,
+    fitted_notice, insert_str, move_str, FieldBox,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BasicToolKind {
@@ -49,13 +51,6 @@ pub enum FieldHit {
     No,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct FieldBox {
-    pub x: u16,
-    pub y: u16,
-    pub width: usize,
-}
-
 const STEP_COLS: usize = 5;
 const FILE_LABEL: &str = "File [";
 const STEP_LABEL: &str = "Step [";
@@ -75,28 +70,28 @@ pub fn basic_tool_rect(area: Rect, kind: BasicToolKind, idun: bool) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-/// Popup-local columns `(start, end)` of the primary button, then Cancel.
-/// `0` is the popup's left border. Both dialogs use the wider primary so
-/// Compile and Renumber share one hit test.
-pub fn basic_tool_button_ranges(width: u16) -> [(usize, usize); 2] {
-    let raw = crate::ui::button::ButtonRow::button_x_ranges(1, &["[ Renumber ]", "[ Cancel ]"]);
-    let width = width as usize;
-    let clip = |start: u16, end: u16| ((start as usize).min(width), (end as usize).min(width));
-    [clip(raw[0].0, raw[0].1), clip(raw[1].0, raw[1].1)]
+pub fn button_labels(kind: BasicToolKind) -> [&'static str; 2] {
+    let primary = match kind {
+        BasicToolKind::Renumber => "[ Renumber ]",
+        BasicToolKind::Compile => "[ Compile ]",
+    };
+    [primary, "[ Cancel ]"]
 }
 
-pub fn caret_column(text: &str, caret: usize, width: usize) -> u16 {
-    let len = text.chars().count();
-    let caret = caret.min(len);
-    let width = width.max(1);
-    let scroll = field_scroll(caret, width);
-    caret.saturating_sub(scroll).min(width - 1) as u16
+/// Footer button under the screen cell, if there is one.
+pub fn button_at(popup: Rect, kind: BasicToolKind, x: u16, y: u16, idun: bool) -> Option<usize> {
+    if y != button_row_y(popup, kind) {
+        return None;
+    }
+    ButtonRow::button_x_ranges(popup, &button_labels(kind), idun)
+        .iter()
+        .position(|(start, end)| x >= *start && x < *end)
 }
 
 pub fn button_row_y(popup: Rect, kind: BasicToolKind) -> u16 {
     let row = match kind {
         BasicToolKind::Renumber => 5,
-        BasicToolKind::Compile => 6,
+        BasicToolKind::Compile => 7,
     };
     popup.y.saturating_add(1).saturating_add(row)
 }
@@ -107,9 +102,9 @@ pub fn step_field(popup: Rect, kind: BasicToolKind) -> FieldBox {
         BasicToolKind::Compile => 2,
     };
     FieldBox {
-        x: popup
+        x: popup_text(popup)
             .x
-            .saturating_add(1 + STEP_LABEL.chars().count() as u16),
+            .saturating_add(STEP_LABEL.chars().count() as u16),
         y: popup.y.saturating_add(1).saturating_add(row),
         width: STEP_COLS,
     }
@@ -117,11 +112,11 @@ pub fn step_field(popup: Rect, kind: BasicToolKind) -> FieldBox {
 
 pub fn file_field(popup: Rect) -> FieldBox {
     let label = FILE_LABEL.chars().count();
-    let inner = popup.width.saturating_sub(2) as usize;
+    let text = popup_text(popup);
     FieldBox {
-        x: popup.x.saturating_add(1 + label as u16),
+        x: text.x.saturating_add(label as u16),
         y: popup.y.saturating_add(2),
-        width: inner.saturating_sub(label + 1).max(1),
+        width: (text.width as usize).saturating_sub(label + 1).max(1),
     }
 }
 
@@ -132,7 +127,7 @@ pub fn strip_row_y(popup: Rect) -> u16 {
 /// Screen column of the Idun `>` in front of the selected Strip word.
 pub fn strip_mark_x(popup: Rect, strip_rem: bool) -> u16 {
     let content = if strip_rem { 10 } else { 18 };
-    popup.x.saturating_add(1 + content)
+    popup_text(popup).x.saturating_add(content)
 }
 
 pub fn field_hit(popup: Rect, state: &BasicToolState, x: u16, y: u16) -> Option<FieldHit> {
@@ -170,8 +165,8 @@ pub fn render(
 ) {
     let popup = basic_tool_rect(area, state.kind, idun);
     let title = match state.kind {
-        BasicToolKind::Renumber => "Renumber",
-        BasicToolKind::Compile => "Compile to PRG",
+        BasicToolKind::Renumber => " Renumber ",
+        BasicToolKind::Compile => " Compile to PRG ",
     };
     let mut block = Block::default()
         .title(title)
@@ -183,9 +178,22 @@ pub fn render(
 
     let text_style = Style::default().fg(Color::from(&theme.editor_fg));
     let caret = caret_cell_style(theme);
-    let inner = popup.width.saturating_sub(2) as usize;
-    let notice = Line::from(fitted_notice(&state.notice, inner));
-    let buttons = footer_line(popup.width, state, button_hover, idun, theme);
+    let text_w = popup_text(popup).width as usize;
+    let notice = Line::from(format!(
+        "  {}",
+        fitted_notice(&state.notice, text_w, if idun { '<' } else { '…' })
+    ));
+    let labels = button_labels(state.kind);
+    let focused = match state.focus {
+        BasicToolFocus::Primary => Some(0),
+        BasicToolFocus::Cancel => Some(1),
+        _ => None,
+    };
+    let buttons = if idun {
+        idun_button_line(&labels, focused, theme)
+    } else {
+        button_line(&labels, button_hover.or(focused), popup.width, theme)
+    };
 
     let lines = match state.kind {
         BasicToolKind::Renumber => vec![
@@ -201,15 +209,16 @@ pub fn render(
             file_line(popup, state, text_style, caret),
             step_line(state, text_style, caret),
             strip_line(state, idun, theme),
+            Line::from(""),
             notice,
             Line::from(""),
             buttons,
         ],
     };
 
-    let para = Paragraph::new(lines).block(block).style(text_style);
     f.render_widget(ratatui::widgets::Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    f.render_widget(Paragraph::new(lines).style(text_style), popup_lines(popup));
 }
 
 impl BasicToolState {
@@ -344,43 +353,15 @@ impl BasicToolState {
     }
 }
 
-fn contains_field(field: FieldBox, x: u16, y: u16) -> bool {
-    y == field.y && x >= field.x && x < field.x.saturating_add(field.width.max(1) as u16)
-}
-
-fn caret_in_field(text: &str, caret: usize, field: FieldBox, x: u16) -> usize {
-    let len = text.chars().count();
-    let width = field.width.max(1);
-    let scroll = field_scroll(caret.min(len), width);
-    if x < field.x {
-        return scroll.min(len);
-    }
-    (scroll + (x - field.x) as usize).min(len)
-}
-
 fn strip_word_ranges(popup: Rect) -> ((u16, u16), (u16, u16)) {
-    let base = popup.x.saturating_add(1);
+    let base = popup_text(popup).x;
     let yes = (base + 11, base + 18);
     let no = (base + 19, base + 25);
     (yes, no)
 }
 
-fn fitted_notice(notice: &str, inner: usize) -> String {
-    if inner == 0 || notice.is_empty() {
-        return String::new();
-    }
-    let count = notice.chars().count();
-    if count <= inner {
-        return notice.to_string();
-    }
-    let keep = inner - 1;
-    let mut out = String::from("…");
-    out.extend(notice.chars().skip(count - keep));
-    out
-}
-
 fn step_line(state: &BasicToolState, text_style: Style, caret: Style) -> Line<'static> {
-    let mut spans = vec![Span::styled(STEP_LABEL, text_style)];
+    let mut spans = vec![Span::raw("  "), Span::styled(STEP_LABEL, text_style)];
     spans.extend(field_spans(
         &state.step,
         state.step_caret,
@@ -400,7 +381,7 @@ fn file_line(
     caret: Style,
 ) -> Line<'static> {
     let field = file_field(popup);
-    let mut spans = vec![Span::styled(FILE_LABEL, text_style)];
+    let mut spans = vec![Span::raw("  "), Span::styled(FILE_LABEL, text_style)];
     spans.extend(field_spans(
         &state.file,
         state.file_caret,
@@ -425,7 +406,7 @@ fn strip_line(state: &BasicToolState, idun: bool, theme: &Theme) -> Line<'static
     let yes_style = if state.strip_rem { accent } else { dim };
     let no_style = if state.strip_rem { dim } else { accent };
     let focused = state.focus == BasicToolFocus::Strip;
-    let mut spans = vec![Span::styled("Strip REM", dim)];
+    let mut spans = vec![Span::raw("  "), Span::styled("Strip REM", dim)];
     if idun && focused && state.strip_rem {
         spans.push(Span::raw(" "));
         spans.push(Span::styled(">", accent));
@@ -440,153 +421,6 @@ fn strip_line(state: &BasicToolState, idun: bool, theme: &Theme) -> Line<'static
     }
     spans.push(Span::styled("[ No ]", no_style));
     Line::from(spans)
-}
-
-fn footer_line(
-    width: u16,
-    state: &BasicToolState,
-    hover: Option<usize>,
-    idun: bool,
-    theme: &Theme,
-) -> Line<'static> {
-    if idun && state.kind == BasicToolKind::Renumber {
-        let selected = match state.focus {
-            BasicToolFocus::Primary => Some(0),
-            BasicToolFocus::Cancel => Some(1),
-            _ => None,
-        };
-        return idun_button_line(&["[ Renumber ]", "[ Cancel ]"], selected, theme);
-    }
-
-    let primary = match state.kind {
-        BasicToolKind::Renumber => "[ Renumber ]",
-        BasicToolKind::Compile => "[ Compile ]",
-    };
-    let cancel = "[ Cancel ]";
-    let ranges = basic_tool_button_ranges(width);
-    let accent = if idun {
-        Style::default().fg(Color::from(&theme.accent))
-    } else {
-        Style::default()
-            .fg(Color::from(&theme.accent))
-            .add_modifier(Modifier::BOLD)
-    };
-    let dim = Style::default().fg(Color::from(&theme.editor_fg));
-    let primary_hot = match hover {
-        Some(0) => true,
-        Some(_) => false,
-        None => state.focus == BasicToolFocus::Primary,
-    };
-    let cancel_hot = match hover {
-        Some(1) => true,
-        Some(_) => false,
-        None => state.focus == BasicToolFocus::Cancel,
-    };
-    let mark = if idun {
-        match state.focus {
-            BasicToolFocus::Primary => Some(0),
-            BasicToolFocus::Cancel => Some(1),
-            _ => None,
-        }
-    } else {
-        None
-    };
-
-    let mut spans = Vec::new();
-    let primary_col = ranges[0].0.saturating_sub(1);
-    let cancel_col = ranges[1].0.saturating_sub(1);
-    let mut col = 0usize;
-    if mark == Some(0) {
-        push_gap(
-            &mut spans,
-            primary_col.saturating_sub(1).saturating_sub(col),
-        );
-        spans.push(Span::styled(">", accent));
-        col = primary_col;
-    } else {
-        push_gap(&mut spans, primary_col.saturating_sub(col));
-        col = primary_col;
-    }
-    let primary_style = if idun {
-        if mark == Some(0) {
-            accent
-        } else {
-            dim
-        }
-    } else if primary_hot {
-        accent
-    } else {
-        dim
-    };
-    spans.push(Span::styled(primary.to_string(), primary_style));
-    col += primary.chars().count();
-    if mark == Some(1) {
-        let mark_col = cancel_col.saturating_sub(1);
-        push_gap(&mut spans, mark_col.saturating_sub(col));
-        spans.push(Span::styled(">", accent));
-    } else {
-        push_gap(&mut spans, cancel_col.saturating_sub(col));
-    }
-    let cancel_style = if idun {
-        if mark == Some(1) {
-            accent
-        } else {
-            dim
-        }
-    } else if cancel_hot {
-        accent
-    } else {
-        dim
-    };
-    spans.push(Span::styled(cancel.to_string(), cancel_style));
-    Line::from(spans)
-}
-
-fn push_gap(spans: &mut Vec<Span<'static>>, cols: usize) {
-    if cols > 0 {
-        spans.push(Span::raw(" ".repeat(cols)));
-    }
-}
-
-fn byte_at(text: &str, caret: usize) -> usize {
-    text.chars().take(caret).map(|ch| ch.len_utf8()).sum()
-}
-
-fn insert_str(text: &mut String, caret: &mut usize, extra: &str) -> bool {
-    if extra.is_empty() {
-        return false;
-    }
-    let at = byte_at(text, *caret);
-    text.insert_str(at, extra);
-    *caret += extra.chars().count();
-    true
-}
-
-fn backspace_str(text: &mut String, caret: &mut usize) -> bool {
-    if *caret == 0 {
-        return false;
-    }
-    *caret -= 1;
-    let start = byte_at(text, *caret);
-    let Some(ch) = text[start..].chars().next() else {
-        return false;
-    };
-    text.replace_range(start..start + ch.len_utf8(), "");
-    true
-}
-
-fn delete_str(text: &mut String, caret: usize) -> bool {
-    let start = byte_at(text, caret);
-    let Some(ch) = text[start..].chars().next() else {
-        return false;
-    };
-    text.replace_range(start..start + ch.len_utf8(), "");
-    true
-}
-
-fn move_str(text: &str, caret: &mut usize, delta: i32) {
-    let len = text.chars().count() as i32;
-    *caret = (*caret as i32 + delta).clamp(0, len) as usize;
 }
 
 #[cfg(test)]
@@ -611,18 +445,22 @@ mod tests {
     }
 
     #[test]
-    fn button_ranges_follow_the_wider_primary() {
-        let ranges = basic_tool_button_ranges(62);
-        assert_eq!(ranges[0], (3, 3 + "[ Renumber ]".chars().count()));
-        assert_eq!(ranges[1].0, ranges[0].1 + 3);
-        assert_eq!(ranges[1].1 - ranges[1].0, "[ Cancel ]".chars().count());
-        assert!(ranges[1].1 <= 62);
+    fn button_at_finds_both_buttons_and_nothing_between_them() {
+        for kind in [BasicToolKind::Renumber, BasicToolKind::Compile] {
+            let popup = basic_tool_rect(Rect::new(0, 0, 80, 24), kind, false);
+            let y = button_row_y(popup, kind);
+            let ranges = ButtonRow::button_x_ranges(popup, &button_labels(kind), false);
+            assert_eq!(button_at(popup, kind, ranges[0].0, y, false), Some(0));
+            assert_eq!(button_at(popup, kind, ranges[0].1, y, false), None);
+            assert_eq!(button_at(popup, kind, ranges[1].1 - 1, y, false), Some(1));
+            assert_eq!(button_at(popup, kind, ranges[1].0, y - 1, false), None);
+        }
     }
 
     #[test]
     fn notice_keeps_the_right_end_and_adds_an_ellipsis() {
-        assert_eq!(fitted_notice("abcdef", 6), "abcdef");
-        assert_eq!(fitted_notice("abcdef", 4), "…def");
-        assert_eq!(fitted_notice("", 4), "");
+        assert_eq!(fitted_notice("abcdef", 6, '…'), "abcdef");
+        assert_eq!(fitted_notice("abcdef", 4, '…'), "…def");
+        assert_eq!(fitted_notice("", 4, '…'), "");
     }
 }

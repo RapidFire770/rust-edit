@@ -6,7 +6,8 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::{idun_button_line, ButtonRow};
+use crate::ui::button::{footer_popup_width, idun_button_line, ButtonRow};
+use crate::ui::layout::popup_lines;
 use crate::App;
 
 pub fn button_labels() -> [&'static str; 3] {
@@ -18,12 +19,9 @@ pub fn reload_rect(area: Rect, message: &str, idun: bool) -> Rect {
     if idun {
         return area;
     }
-    let labels = button_labels();
-    let btn_w: usize = labels.iter().map(|s| s.chars().count()).sum::<usize>()
-        + 2
-        + 3 * labels.len().saturating_sub(1);
-    let msg_w = message.chars().count() + 4;
-    let w = ((msg_w.max(btn_w) as u16) + 4)
+    let msg_w = message.chars().count() as u16 + 8;
+    let w = msg_w
+        .max(footer_popup_width(&button_labels()))
         .max(50)
         .min(area.width.max(1));
     let h = 7u16;
@@ -34,13 +32,13 @@ pub fn reload_rect(area: Rect, message: &str, idun: bool) -> Rect {
 
 /// Screen y of the button row (matches `render`).
 pub fn button_row_y(popup: Rect) -> u16 {
-    popup.y + 1 + 4
+    popup.y + 1 + 3
 }
 
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let popup = reload_rect(area, &app.reload_message, app.idun);
     let mut block = Block::default()
-        .title("Reload")
+        .title(" Reload ")
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
     if app.idun {
@@ -54,8 +52,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
 
     let lines = vec![
         ratatui::text::Line::from(""),
-        ratatui::text::Line::from(app.reload_message.clone()),
-        ratatui::text::Line::from(""),
+        ratatui::text::Line::from(format!("  {}", app.reload_message)),
         ratatui::text::Line::from(""),
         if app.idun {
             idun_button_line(
@@ -64,16 +61,17 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
                 theme,
             )
         } else {
-            row.render(theme)
+            row.render(theme, popup.width)
         },
+        ratatui::text::Line::from(""),
     ];
 
     let para = Paragraph::new(lines)
-        .block(block)
         .style(ratatui::style::Style::default().fg(ratatui::style::Color::from(&theme.editor_fg)));
 
     f.render_widget(ratatui::widgets::Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    f.render_widget(para, popup_lines(popup));
 }
 
 #[cfg(test)]

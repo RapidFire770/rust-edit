@@ -6,7 +6,8 @@
 //! user. Open the file for write, without truncating, and let the kernel answer.
 
 use std::io::{ErrorKind, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// A typed path with a leading `~` or `~/` means the home folder, as in a shell.
 pub fn expand_home(typed: &str) -> std::path::PathBuf {
@@ -47,10 +48,13 @@ pub fn can_write_regular_file(path: &Path) -> bool {
     std::fs::OpenOptions::new().write(true).open(path).is_ok()
 }
 
-/// Command that launches this exact binary as root on `path`.
-/// `current_exe` covers both `~/.local/bin/rust-edit` and a `cargo run` build.
-/// A PATH-only `sudo rust-edit` is not used here: sudo's secure_path does
-/// not include `~/.local/bin` unless the installer symlink exists.
+/// This program's file. Read once: after an update replaces the file, Linux
+/// adds ` (deleted)` to what `current_exe` returns. `main` calls this first.
+pub fn program_path() -> Option<&'static Path> {
+    static PATH: LazyLock<Option<PathBuf>> = LazyLock::new(|| std::env::current_exe().ok());
+    PATH.as_deref()
+}
+
 /// Quote a token for a POSIX shell when it is not a plain path.
 fn shell_quote(text: &str) -> String {
     let plain = text
@@ -63,10 +67,12 @@ fn shell_quote(text: &str) -> String {
     }
 }
 
+/// Command that launches this exact binary as root on `path`.
+/// `program_path` covers both `~/.local/bin/rust-edit` and a `cargo run` build.
+/// A PATH-only `sudo rust-edit` is not used here: sudo's secure_path does
+/// not include `~/.local/bin` unless the installer symlink exists.
 pub fn elevated_launch_line(path: &Path) -> String {
-    let exe = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "rust-edit".into());
+    let exe = program_path().map_or("rust-edit".into(), |p| p.display().to_string());
     format!(
         "sudo {} {}",
         shell_quote(&exe),

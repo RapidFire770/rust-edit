@@ -18,9 +18,11 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::{ColorDef, Theme};
+use crate::ui::button::button_line;
 use crate::ui::color_picker::{
     adjust_channel, premade, swatch_rect, to_rgb, Channel, SLIDER_BAR_W, SWATCH_COLS, SWATCH_ROWS,
 };
+use crate::ui::layout::{popup_lines, popup_text};
 use crate::ui::scrollbar::{self, OverflowBar};
 use crate::App;
 
@@ -359,9 +361,9 @@ pub fn handle_edit_key(edit: &mut ThemeEditState, code: KeyCode) -> ThemesEditCm
 
 // ===================== List mode geometry =====================
 
-pub const LIST_POPUP_W: u16 = 70;
+pub const LIST_POPUP_W: u16 = 77;
 /// Generous height so the list scrolls only once several custom themes exist.
-pub const LIST_POPUP_H: u16 = 16;
+pub const LIST_POPUP_H: u16 = 17;
 
 pub fn list_rect(area: Rect) -> Rect {
     let x = (area.width.saturating_sub(LIST_POPUP_W)) / 2;
@@ -374,9 +376,10 @@ pub fn list_rect(area: Rect) -> Rect {
     )
 }
 
-/// Y of the first theme row inside the popup (after border + title + blank).
+/// Y of the first theme row inside the popup (after border + blank + title +
+/// blank).
 pub fn list_first_row_y(popup: Rect) -> u16 {
-    popup.y + 1 + 1 + 1
+    popup.y + 1 + 1 + 1 + 1
 }
 
 /// Map a screen row `y` to a theme index in the list, accounting for the
@@ -417,33 +420,13 @@ pub fn list_footer_labels() -> [&'static str; 5] {
 }
 
 pub fn list_footer_y(popup: Rect) -> u16 {
-    // The footer is the last content line inside the bordered popup.
-    // Paragraph content starts at popup.y + 1 (top border).
-    // The padding logic results in the footer rendering at popup.y + H - 2.
-    popup.y + LIST_POPUP_H - 2
-}
-
-/// Compute the `(start_x, end_x)` screen column range of each footer button,
-/// matching the actual rendering in [`render_list`] and [`render_edit`]:
-/// 1 leading space, then 2-space gaps between buttons. Used by mouse hover/
-/// click hit-testing so the detected ranges agree with what the user sees.
-pub fn themes_button_x_ranges(x_start: u16, labels: &[&str]) -> Vec<(u16, u16)> {
-    let mut ranges = Vec::with_capacity(labels.len());
-    let mut cursor = x_start + 1; // " " leading space before first button
-    for (i, label) in labels.iter().enumerate() {
-        if i > 0 {
-            cursor = cursor.saturating_add(2); // "  " gap between buttons
-        }
-        let len = label.chars().count() as u16;
-        ranges.push((cursor, cursor.saturating_add(len)));
-        cursor = cursor.saturating_add(len);
-    }
-    ranges
+    // One blank row sits between the footer and the bottom border.
+    popup.y + LIST_POPUP_H - 3
 }
 
 // ===================== Edit mode geometry =====================
 
-pub const EDIT_POPUP_W: u16 = 76;
+pub const EDIT_POPUP_W: u16 = 78;
 pub const EDIT_POPUP_H: u16 = 22;
 pub const ROLE_VISIBLE: u16 = 8;
 
@@ -478,11 +461,11 @@ fn inner_row_y(popup: Rect, n: u16) -> u16 {
 }
 
 fn inner_width(popup: Rect) -> u16 {
-    popup.width.saturating_sub(2)
+    popup_text(popup).width
 }
 
 fn inner_x(popup: Rect) -> u16 {
-    popup.x.saturating_add(1)
+    popup_text(popup).x
 }
 
 fn clamp_inner_height(popup: Rect, y: u16, want: u16) -> u16 {
@@ -497,18 +480,15 @@ pub fn name_row_y(popup: Rect) -> u16 {
 
 pub fn roles_area(popup: Rect) -> Rect {
     let y = inner_row_y(popup, 3);
-    let w = ROLE_INNER_COLS.min(inner_width(popup));
-    Rect::new(
-        inner_x(popup),
-        y,
-        w,
-        clamp_inner_height(popup, y, ROLE_VISIBLE),
-    )
+    // The `> ` marker of a role sits in the popup padding.
+    let lines = popup_lines(popup);
+    let w = ROLE_INNER_COLS.min(lines.width);
+    Rect::new(lines.x, y, w, clamp_inner_height(popup, y, ROLE_VISIBLE))
 }
 
 pub fn preview_area(popup: Rect) -> Rect {
     let roles = roles_area(popup);
-    let x = inner_x(popup).saturating_add(roles.width);
+    let x = roles.x.saturating_add(roles.width);
     let inner_end = inner_x(popup).saturating_add(inner_width(popup));
     let w = inner_end.saturating_sub(x);
     Rect::new(x, roles.y, w, roles.height)
@@ -695,7 +675,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
 fn render_list(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let popup = list_rect(area);
     let mut block = Block::default()
-        .title("Themes")
+        .title(" Themes ")
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
     if app.idun {
@@ -715,7 +695,8 @@ fn render_list(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let customs = registry.customs();
 
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::from(Span::styled("Pick a theme (live)", dim_dim)));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("  Pick a theme (live)", dim_dim)));
     lines.push(Line::from(""));
 
     // Built-ins section.
@@ -739,7 +720,7 @@ fn render_list(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
 
     // Divider + customs section.
     if !customs.is_empty() {
-        lines.push(Line::from(Span::styled("── Custom ──", dim_dim)));
+        lines.push(Line::from(Span::styled("  ── Custom ──", dim_dim)));
         for (j, t) in customs.iter().enumerate() {
             let idx = built_ins.len() + j;
             let active = idx == app.themes_selected;
@@ -761,31 +742,22 @@ fn render_list(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     }
 
     // Pad to push the footer toward the bottom for a stable layout.
-    let footer_y = list_footer_y(popup);
-    let content_lines_used = lines.len() as u16;
-    let target = footer_y.saturating_sub(popup.y + 1);
-    while (lines.len() as u16) < target.saturating_sub(1) {
+    let footer_row = list_footer_y(popup) - popup.y - 1;
+    while (lines.len() as u16) < footer_row {
         lines.push(Line::from(""));
-        let _ = content_lines_used; // (silence: the loop uses lines.len())
     }
 
-    // Footer.
-    let labels = list_footer_labels();
-    let mut spans: Vec<Span> = vec![Span::raw(" ")];
-    for (i, l) in labels.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw("  "));
-        }
-        let hovered = app.themes_button_hover == Some(i);
-        // No persistent keyboard selection in list footer — hover drives style.
-        let style = if hovered { accent } else { dim };
-        spans.push(Span::styled(*l, style));
-    }
-    lines.push(Line::from(spans));
+    // No persistent keyboard selection in the footer: hover drives the style.
+    lines.push(button_line(
+        &list_footer_labels(),
+        app.themes_button_hover,
+        popup.width,
+        theme,
+    ));
 
-    let para = Paragraph::new(lines).block(block).style(dim);
     f.render_widget(ratatui::widgets::Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    f.render_widget(Paragraph::new(lines).style(dim), popup_lines(popup));
 }
 
 /// Row flags bundled so `push_theme_row` stays under clippy's argument limit.
@@ -1183,6 +1155,11 @@ fn bracketed_field(
     Line::from(spans)
 }
 
+fn indented(mut line: Line<'static>) -> Line<'static> {
+    line.spans.insert(0, Span::raw("  "));
+    line
+}
+
 fn render_edit(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let edit = match &app.themes_edit {
         Some(e) => e,
@@ -1192,7 +1169,7 @@ fn render_edit(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let roles = roles_area(popup);
     let preview = preview_area(popup);
     let mut block = Block::default()
-        .title(format!("Edit Theme: {}", edit.name))
+        .title(format!(" Edit Theme: {} ", edit.name))
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
     if app.idun {
@@ -1225,7 +1202,7 @@ fn render_edit(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
 
     let overflowing = roles_overflow_bar(edit.role_scroll).overflowing();
     let list = roles_list_area(popup, overflowing);
-    let mut header_spans = pad_spans(vec![Span::styled("Roles", dim_dim)], roles.width);
+    let mut header_spans = pad_spans(vec![Span::styled("  Roles", dim_dim)], roles.width);
     header_spans.push(Span::styled("Preview", dim_dim));
     let header_line = Line::from(header_spans);
 
@@ -1260,7 +1237,7 @@ fn render_edit(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     } else {
         dim
     };
-    let palette_line = Line::from(Span::styled("Palette", palette_style));
+    let palette_line = Line::from(Span::styled("  Palette", palette_style));
     let (sr, sg, sb) = to_rgb(&field_value(&edit.theme, edit.role_selected));
     let r_line = slider_line(
         'R',
@@ -1313,37 +1290,32 @@ fn render_edit(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     hex_spans.push(err_span);
     let hex_line = Line::from(hex_spans);
 
-    let labels = edit_footer_labels();
-    let mut footer_spans: Vec<Span> = vec![Span::raw(" ")];
-    for (i, l) in labels.iter().enumerate() {
-        if i > 0 {
-            footer_spans.push(Span::raw("  "));
-        }
-        let hovered = app.themes_button_hover == Some(i);
-        let style = if hovered { accent } else { dim };
-        footer_spans.push(Span::styled(*l, style));
-    }
-    let footer_line = Line::from(footer_spans);
+    let footer_line = button_line(
+        &edit_footer_labels(),
+        app.themes_button_hover,
+        popup.width,
+        theme,
+    );
 
     // Exactly 20 inner lines matching name_row_y / roles_area / hex / footer.
     let mut lines: Vec<Line> = Vec::with_capacity(20);
-    lines.push(name_line); // n=0
+    lines.push(indented(name_line)); // n=0
     lines.push(Line::from("")); // n=1
     lines.push(header_line); // n=2
     lines.extend(role_lines); // n=3..10
     lines.push(Line::from("")); // n=11
     lines.push(palette_line); // n=12
-    lines.push(Line::from(palette_row_spans(popup, edit, 0))); // n=13
-    lines.push(Line::from(palette_row_spans(popup, edit, 1))); // n=14
-    lines.push(r_line); // n=15
-    lines.push(g_line); // n=16
-    lines.push(b_line); // n=17
-    lines.push(hex_line); // n=18
+    lines.push(indented(palette_row_spans(popup, edit, 0).into())); // n=13
+    lines.push(indented(palette_row_spans(popup, edit, 1).into())); // n=14
+    lines.push(indented(r_line)); // n=15
+    lines.push(indented(g_line)); // n=16
+    lines.push(indented(b_line)); // n=17
+    lines.push(indented(hex_line)); // n=18
     lines.push(footer_line); // n=19
 
-    let para = Paragraph::new(lines).block(block).style(dim);
     f.render_widget(ratatui::widgets::Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    f.render_widget(Paragraph::new(lines).style(dim), popup_lines(popup));
 
     let bar = roles_overflow_bar(edit.role_scroll);
     scrollbar::render(f, roles_scrollbar_rect(popup), bar, theme);
@@ -1383,24 +1355,24 @@ mod tests {
 
     #[test]
     fn list_row_to_index_accounts_for_custom_divider() {
-        // popup.y = 0 → list_first_row_y = 3.
+        // popup.y = 0 → list_first_row_y = 4.
         let popup = Rect::new(0, 0, LIST_POPUP_W, LIST_POPUP_H);
         let built_in_count = 6;
         let total = 8; // 6 built-ins + 2 customs
 
-        // Built-ins: index == rel (rows 3..8).
-        assert_eq!(list_row_to_index(3, popup, built_in_count, total), Some(0));
-        assert_eq!(list_row_to_index(8, popup, built_in_count, total), Some(5));
+        // Built-ins: index == rel (rows 4..9).
+        assert_eq!(list_row_to_index(4, popup, built_in_count, total), Some(0));
+        assert_eq!(list_row_to_index(9, popup, built_in_count, total), Some(5));
 
-        // Divider row (9): no theme.
-        assert_eq!(list_row_to_index(9, popup, built_in_count, total), None);
+        // Divider row (10): no theme.
+        assert_eq!(list_row_to_index(10, popup, built_in_count, total), None);
 
-        // Customs: index == rel - 1 (rows 10..11).
-        assert_eq!(list_row_to_index(10, popup, built_in_count, total), Some(6));
-        assert_eq!(list_row_to_index(11, popup, built_in_count, total), Some(7));
+        // Customs: index == rel - 1 (rows 11..12).
+        assert_eq!(list_row_to_index(11, popup, built_in_count, total), Some(6));
+        assert_eq!(list_row_to_index(12, popup, built_in_count, total), Some(7));
 
         // Out of range below the list.
-        assert_eq!(list_row_to_index(12, popup, built_in_count, total), None);
+        assert_eq!(list_row_to_index(13, popup, built_in_count, total), None);
     }
 
     #[test]
@@ -1409,10 +1381,10 @@ mod tests {
         let built_in_count = 6;
         let total = 6;
 
-        assert_eq!(list_row_to_index(3, popup, built_in_count, total), Some(0));
-        assert_eq!(list_row_to_index(8, popup, built_in_count, total), Some(5));
+        assert_eq!(list_row_to_index(4, popup, built_in_count, total), Some(0));
+        assert_eq!(list_row_to_index(9, popup, built_in_count, total), Some(5));
         // rel == 6 is out of range (no customs) → None.
-        assert_eq!(list_row_to_index(9, popup, built_in_count, total), None);
+        assert_eq!(list_row_to_index(10, popup, built_in_count, total), None);
     }
 
     #[test]
@@ -1594,7 +1566,7 @@ mod tests {
             assert_eq!(bar.width, SLIDER_BAR_W, "ch={ch}");
             assert_eq!(bar.y, slider_row_y(popup, ch), "ch={ch}");
             assert_eq!(bar.height, 1, "ch={ch}");
-            assert_eq!(bar.x, popup.x + 1 + SLIDER_PREFIX_W, "ch={ch}");
+            assert_eq!(bar.x, popup.x + 3 + SLIDER_PREFIX_W, "ch={ch}");
         }
     }
 
@@ -1602,7 +1574,7 @@ mod tests {
     fn slider_bar_offset_matches_prefix_width() {
         let popup = edit_rect(Rect::new(0, 0, 80, 24));
         let bar = slider_bar_area(popup, 0);
-        assert_eq!(bar.x - (popup.x + 1), SLIDER_PREFIX_W);
+        assert_eq!(bar.x - popup_text(popup).x, SLIDER_PREFIX_W);
 
         let line = slider_line(
             'R',

@@ -122,6 +122,12 @@ pub struct Config {
     /// Color code with syntect. Default on. Off paints plain text and skips that parse.
     pub syntax_highlighting: bool,
 
+    /// Ask GitHub for a newer release when the editor starts. Default on.
+    pub check_updates: bool,
+
+    /// The release the user chose to skip. The next one is offered again.
+    pub skipped_version: String,
+
     /// Idun C64 terminal mode: `"auto"`, `"on"`, or `"off"`. Default `"auto"`.
     pub idun: String,
 
@@ -142,6 +148,8 @@ impl Default for Config {
             auto_reload_all: false,
             spellcheck: false,
             syntax_highlighting: true,
+            check_updates: true,
+            skipped_version: String::new(),
             idun: "auto".to_string(),
             idun_colors: IdunColors::default(),
         }
@@ -250,6 +258,20 @@ impl Config {
     /// Toggle syntax highlighting and persist (except in tests).
     pub fn set_syntax_highlighting(&mut self, on: bool) {
         self.syntax_highlighting = on;
+        #[cfg(not(test))]
+        self.save();
+    }
+
+    /// Toggle the startup update check and persist (except in tests).
+    pub fn set_check_updates(&mut self, on: bool) {
+        self.check_updates = on;
+        #[cfg(not(test))]
+        self.save();
+    }
+
+    /// Remember a release the user does not want and persist (except in tests).
+    pub fn set_skipped_version(&mut self, version: &str) {
+        self.skipped_version = version.to_string();
         #[cfg(not(test))]
         self.save();
     }
@@ -605,6 +627,8 @@ mod tests {
         assert_eq!(cfg.auto_reload_all, def.auto_reload_all);
         assert_eq!(cfg.spellcheck, def.spellcheck);
         assert!(cfg.syntax_highlighting);
+        assert!(cfg.check_updates);
+        assert_eq!(cfg.skipped_version, "");
     }
 
     #[test]

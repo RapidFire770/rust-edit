@@ -6,14 +6,20 @@ use crate::config::Config;
 use crate::config::IdunColors;
 use crate::file_watch::{classify, DiskEvent, FileStamp};
 use crate::idun::{apply_idun_palette, IdunPalette, IdunRole};
+use crate::project_files;
+use crate::project_tree::FlatRow;
 use crate::syntax::SyntaxHighlighter;
 use crate::theme::Theme;
 use crate::ui::find::{FindFocus, FindState};
 use crate::ui::popups::basic_tool::{BasicToolFocus, BasicToolKind, BasicToolState};
+use crate::ui::popups::project_item::{ops_for, ProjectItemState, ProjectOp};
+use crate::ui::popups::update::UpdatePrompt;
+use crate::update;
 use crate::utils::clipboard::ClipboardWrapper;
 use ratatui::layout::Rect;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +121,19 @@ pub struct App {
     /// 0 = Reload, 1 = Always, 2 = Keep.
     pub reload_selected: usize,
     pub reload_button_hover: Option<usize>,
+    /// Whether this is the copy `install.sh` manages. Read once at startup,
+    /// because an update deletes the file the running process came from.
+    pub can_update: bool,
+    /// A check or an install running on its own thread.
+    pub update_job: Option<Receiver<update::Outcome>>,
+    /// What the last job found, until it can be shown.
+    pub update_result: Option<update::Outcome>,
+    /// Set when the user asked for the running check, so that it also reports
+    /// "nothing new" and errors.
+    update_asked: bool,
+    /// Installed during this session. The running program is still the old one.
+    updated_to: Option<String>,
+    pub update_prompt: Option<UpdatePrompt>,
     pub reload_queue: VecDeque<usize>,
     // ----- File browser popup state -----
     /// True while the directory-listing popup is open over the file dialog.
@@ -206,6 +225,10 @@ pub struct App {
     pub project_show_hidden: bool,
     /// Project-folder picker. `None` when it is closed. Not restored on startup.
     pub project_picker: Option<crate::ui::popups::project_folder::PickerState>,
+    /// Project browser action menu or path form. `None` when it is closed.
+    pub project_item: Option<ProjectItemState>,
+    /// What the open delete confirmation is about.
+    project_delete: Option<PathBuf>,
     pub symbol_cache: Option<crate::symbols::SymbolCache>,
     /// Tests inject definitions so the lists can jump before a scanner exists.
     #[cfg(test)]
@@ -270,6 +293,8 @@ pub enum PopupFocus {
     Spelling,
     Dictionary,
     BasicTool,
+    Update,
+    ProjectItem,
 }
 
 /// Result of a successful open. `loaded` is false when an existing tab was
@@ -463,6 +488,12 @@ impl App {
             reload_index: None,
             reload_selected: 0,
             reload_button_hover: None,
+            can_update: false,
+            update_job: None,
+            update_result: None,
+            update_asked: false,
+            updated_to: None,
+            update_prompt: None,
             reload_queue: VecDeque::new(),
             show_file_browser: false,
             browser_cwd: PathBuf::new(),
@@ -503,6 +534,8 @@ impl App {
             project_nav: crate::ui::side_panel::PanelNav::default(),
             project_show_hidden: false,
             project_picker: None,
+            project_item: None,
+            project_delete: None,
             symbol_cache: None,
             #[cfg(test)]
             symbol_override: None,
@@ -1150,19 +1183,11 @@ impl App {
             self.project_picker_activate_button(index);
             return;
         }
-        if mode == PickerMode::Recent {
-            let popup = crate::ui::popups::file_browser::file_browser_rect(area, self.idun);
-            let (start, end) = crate::ui::popups::file_browser::list_area(popup, false);
-            let body_h = end.saturating_sub(start).max(1);
-            let overflowing = count > body_h;
-            if recent_x_is_clear(x, area, overflowing, self.idun) {
-                if let Some(index) =
-                    list_row_at(y, area, selected, self.idun).filter(|&i| i < count)
-                {
-                    self.project_picker_remove_at(index);
-                }
-                return;
+        if mode == PickerMode::Recent && recent_x_is_clear(x, area, self.idun) {
+            if let Some(index) = list_row_at(y, area, selected, self.idun).filter(|&i| i < count) {
+                self.project_picker_remove_at(index);
             }
+            return;
         }
         if let Some(index) = list_row_at(y, area, selected, self.idun) {
             if index < count {
@@ -1313,6 +1338,186 @@ impl App {
             self.project_nav.selected = 0;
         } else if self.project_nav.selected >= len {
             self.project_nav.selected = len - 1;
+        }
+    }
+
+    /// Right click in the project browser. `index` is `None` below the last
+    /// row and on the header.
+    pub fn open_project_menu(&mut self, index: Option<usize>) {
+        let item = index.and_then(|index| self.project_flat_rows().get(index).cloned());
+        if let (Some(index), Some(_)) = (index, &item) {
+            self.project_nav.selected = index;
+        }
+        self.panel_focus = self.side_of(crate::ui::side_panel::PanelKind::Project);
+        self.project_item = Some(ProjectItemState::menu(item));
+    }
+
+    /// Start an action on the selected row of the project browser.
+    pub fn start_project_op(&mut self, op: ProjectOp) {
+        let item = self
+            .project_flat_rows()
+            .get(self.project_nav.selected)
+            .cloned();
+        self.start_project_op_on(item, op);
+    }
+
+    /// Start row `index` of the open action menu.
+    pub fn choose_project_op(&mut self, index: usize) {
+        if let Some(menu) = self.project_item.take() {
+            if let Some(op) = ops_for(menu.item.as_ref()).get(index) {
+                self.start_project_op_on(menu.item, *op);
+            }
+        }
+    }
+
+    fn start_project_op_on(&mut self, item: Option<FlatRow>, op: ProjectOp) {
+        if !ops_for(item.as_ref()).contains(&op) {
+            self.format_status = Some(match item {
+                Some(_) => "Only files can be copied".to_string(),
+                None => "This folder is empty".to_string(),
+            });
+            return;
+        }
+        if op == ProjectOp::Delete {
+            if let Some(row) = item {
+                self.confirm_project_delete(row.path);
+            }
+            return;
+        }
+        let inside = |path: &Path| {
+            let root = self.project_root.as_deref().unwrap_or(Path::new(""));
+            path.strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .into_owned()
+        };
+        let text = match &item {
+            None => String::new(),
+            Some(row) if op != ProjectOp::NewFolder => inside(&row.path),
+            Some(row) => {
+                let dir = if row.is_dir {
+                    Some(row.path.as_path())
+                } else {
+                    row.path.parent()
+                };
+                match dir.map(inside).filter(|dir| !dir.is_empty()) {
+                    Some(dir) => format!("{dir}/"),
+                    None => String::new(),
+                }
+            }
+        };
+        self.project_item = Some(ProjectItemState::form(item, op, text));
+    }
+
+    fn confirm_project_delete(&mut self, path: PathBuf) {
+        let clip = if self.idun { '>' } else { '…' };
+        let name = crate::ui::side_panel::clip_text(&file_display_name(&path), 24, clip);
+        // Only the link goes when it is a link to a folder.
+        let message = if path.is_dir() && !path.is_symlink() {
+            format!("Delete {name} and everything inside it for good?")
+        } else {
+            format!("Delete {name} for good?")
+        };
+        self.project_delete = Some(path);
+        self.show_confirm_dialog(&message, "delete_project_item");
+        self.confirm_selected = 1;
+    }
+
+    fn delete_project_item(&mut self, path: &Path) {
+        let name = file_display_name(path);
+        self.format_status = Some(match project_files::delete_item(path) {
+            Ok(()) => format!("Deleted {name}"),
+            Err(err) => format!("Could not delete all of {name}: {err}"),
+        });
+        self.reload_project_tree();
+    }
+
+    /// Run the open form. A problem stays in the form as a notice.
+    pub fn submit_project_item(&mut self) {
+        let (Some(form), Some(root)) = (self.project_item.as_ref(), self.project_root.as_ref())
+        else {
+            return;
+        };
+        let op = form.op;
+        let source = match op {
+            Some(ProjectOp::NewFolder) => None,
+            _ => form.item.as_ref().map(|row| row.path.clone()),
+        };
+        let result =
+            project_files::destination(root, &form.text, source.as_deref()).and_then(|to| {
+                match (&source, op) {
+                    (Some(from), Some(ProjectOp::Move)) => self.move_project_item(from, &to),
+                    (Some(from), _) => project_files::copy_file(from, &to)
+                        .map(|()| (to, "Copied to"))
+                        .map_err(|err| err.to_string()),
+                    (None, _) => std::fs::create_dir(&to)
+                        .map(|()| (to, "Created"))
+                        .map_err(|err| err.to_string()),
+                }
+            });
+        match result {
+            Ok((path, done)) => {
+                self.project_item = None;
+                self.format_status = Some(format!("{done} {}", path.display()));
+                self.select_project_path(&path);
+            }
+            Err(message) => {
+                if let Some(form) = self.project_item.as_mut() {
+                    form.notice = message;
+                }
+            }
+        }
+    }
+
+    /// Move `from` and point the open tabs under it at their new place, so
+    /// that saving does not bring the old file back.
+    fn move_project_item(
+        &mut self,
+        from: &Path,
+        to: &Path,
+    ) -> Result<(PathBuf, &'static str), String> {
+        let old = project_files::resolve_parent(from);
+        let open: Vec<(usize, PathBuf)> = self
+            .buffers
+            .iter()
+            .enumerate()
+            .filter_map(|(index, buffer)| {
+                let path = buffer.path.as_deref()?;
+                // A file opened through a link is listed under the link.
+                if let Ok(below) = path.strip_prefix(from) {
+                    return Some((index, below.to_path_buf()));
+                }
+                let path = project_files::resolve_parent(path)?;
+                let below = path.strip_prefix(old.as_deref()?).ok()?;
+                Some((index, below.to_path_buf()))
+            })
+            .collect();
+        project_files::move_item(from, to)?;
+        for (index, below) in open {
+            // Joining an empty path would leave a trailing slash.
+            let path = if below.as_os_str().is_empty() {
+                to.to_path_buf()
+            } else {
+                to.join(below)
+            };
+            self.buffers[index].moved_to(path);
+        }
+        Ok((to.to_path_buf(), "Moved to"))
+    }
+
+    fn select_project_path(&mut self, path: &Path) {
+        self.reload_project_tree();
+        let path = project_files::resolve_parent(path).unwrap_or_else(|| path.to_path_buf());
+        if let Some(tree) = self.project_tree.as_mut() {
+            tree.reveal(&path);
+        }
+        if let Some(index) = self
+            .project_flat_rows()
+            .iter()
+            .position(|row| row.path == path)
+        {
+            self.project_nav.selected = index;
+            self.project_nav.free_scroll = false;
         }
     }
 
@@ -2508,8 +2713,8 @@ impl App {
     /// For toggles the value is flipped regardless of `delta`.
     pub fn configure_adjust(&mut self, row: usize, delta: i32) {
         use crate::ui::popups::configure::{
-            ROW_AUTO_RELOAD, ROW_LINE_NUMBERS, ROW_SPELLCHECK, ROW_SYNTAX, ROW_TAB_SIZE,
-            ROW_WORD_WRAP,
+            ROW_AUTO_RELOAD, ROW_CHECK_UPDATES, ROW_LINE_NUMBERS, ROW_SPELLCHECK, ROW_SYNTAX,
+            ROW_TAB_SIZE, ROW_WORD_WRAP,
         };
         match row {
             ROW_TAB_SIZE => {
@@ -2531,7 +2736,107 @@ impl App {
             }
             ROW_SPELLCHECK => self.toggle_spellcheck(),
             ROW_SYNTAX => self.toggle_syntax_highlighting(),
+            ROW_CHECK_UPDATES => self.config.set_check_updates(!self.config.check_updates),
             _ => {}
+        }
+    }
+
+    /// Settings > Check for Updates. Offers a skipped release again.
+    pub fn check_for_updates(&mut self) {
+        self.close_menu();
+        if !self.can_update {
+            self.show_info_popup(
+                "Update",
+                format!(
+                    "This copy was not installed with install.sh, so it cannot update itself. \
+                     New versions are at {}",
+                    update::releases_page()
+                ),
+            );
+            return;
+        }
+        if let Some(version) = &self.updated_to {
+            self.show_info_popup("Update", restart_message(version));
+            return;
+        }
+        self.update_asked = true;
+        self.format_status = Some("Checking for updates...".to_string());
+        if self.update_job.is_none() {
+            self.update_job = Some(update::check());
+        }
+    }
+
+    /// Show the result of a finished check or install. It waits until nothing
+    /// is open and the keyboard is `idle`, so that a popup does not take keys
+    /// meant for the text. Returns true when the screen changed.
+    pub fn poll_update(&mut self, idle: bool) -> bool {
+        if let Some(Ok(outcome)) = self.update_job.as_ref().map(|job| job.try_recv()) {
+            self.update_job = None;
+            self.update_result = Some(outcome);
+        }
+        let free = match self.popup_focus() {
+            Some(focus) => focus == PopupFocus::Update,
+            None => self.active_menu.is_none() && (idle || self.update_asked),
+        };
+        if !free {
+            return false;
+        }
+        let Some(outcome) = self.update_result.take() else {
+            return false;
+        };
+        self.update_prompt = None;
+        let asked = std::mem::take(&mut self.update_asked);
+        if asked {
+            self.format_status = None;
+        }
+        match outcome {
+            update::Outcome::Checked(Ok(Some(release))) => {
+                if !asked && release.version == self.config.skipped_version {
+                    return false;
+                }
+                self.update_prompt = Some(UpdatePrompt::new(release));
+            }
+            update::Outcome::Checked(_) if !asked => return false,
+            update::Outcome::Checked(Ok(None)) => {
+                self.format_status = Some(format!(
+                    "rust-edit {} is the newest version",
+                    update::VERSION
+                ));
+            }
+            update::Outcome::Checked(Err(err)) => {
+                self.show_info_popup("Update", format!("Could not check for updates: {err}"));
+            }
+            update::Outcome::Installed(Ok(release)) => {
+                self.show_info_popup("Update", restart_message(&release.version));
+                self.updated_to = Some(release.version);
+            }
+            update::Outcome::Installed(Err(err)) => self.show_info_popup(
+                "Update",
+                format!(
+                    "The update did not finish: {err}. You can download it from {}",
+                    update::releases_page()
+                ),
+            ),
+        }
+        true
+    }
+
+    /// Press a button of the update prompt.
+    pub fn update_prompt_choose(&mut self, button: usize) {
+        let Some(prompt) = self.update_prompt.as_mut() else {
+            return;
+        };
+        match button {
+            0 if !prompt.installing => {
+                prompt.installing = true;
+                prompt.button_hover = None;
+                self.update_job = Some(update::install(prompt.release.clone()));
+            }
+            2 => {
+                self.config.set_skipped_version(&prompt.release.version);
+                self.update_prompt = None;
+            }
+            _ => self.update_prompt = None,
         }
     }
 
@@ -3437,6 +3742,10 @@ impl App {
             Some(PopupFocus::WordCount)
         } else if self.basic_tool.is_some() {
             Some(PopupFocus::BasicTool)
+        } else if self.update_prompt.is_some() {
+            Some(PopupFocus::Update)
+        } else if self.project_item.is_some() {
+            Some(PopupFocus::ProjectItem)
         } else {
             None
         }
@@ -3605,6 +3914,11 @@ impl App {
                     "save_as_replace" => {
                         self.save_replace_confirmed = true;
                         self.close_file_dialog(0);
+                    }
+                    "delete_project_item" => {
+                        if let Some(path) = self.project_delete.take() {
+                            self.delete_project_item(&path);
+                        }
                     }
                     _ => {}
                 }
@@ -4315,7 +4629,7 @@ impl App {
             ["[ Use folder ]", "[ Up ]", hidden_btn, "[ Cancel ]"]
         } else {
             let mode_btn = match self.browser_mode {
-                crate::ui::popups::file_browser::BrowserMode::Dir => "[ **Browse** / Recent ]",
+                crate::ui::popups::file_browser::BrowserMode::Dir => "[ Recent ]",
                 // Title already says Recent Files; keep this short so [ Cancel ]
                 // still fits the 80-col popup (inner 62).
                 crate::ui::popups::file_browser::BrowserMode::Recent => "[ Browse ]",
@@ -4447,6 +4761,10 @@ fn file_display_name(path: &Path) -> String {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
     ellipsize_name(&raw, 40)
+}
+
+fn restart_message(version: &str) -> String {
+    format!("rust-edit {version} is installed. Quit and start rust-edit again to use it.")
 }
 
 fn ellipsize_name(name: &str, max_chars: usize) -> String {
@@ -5025,10 +5343,8 @@ mod tests {
 
         let area = ratatui::layout::Rect::new(0, 0, 80, 24);
         let popup = crate::ui::popups::file_browser::file_browser_rect(area, app.idun);
-        let (start, end) = crate::ui::popups::file_browser::list_area(popup, false);
-        let count = app.project_picker.as_ref().unwrap().entries.len();
-        let overflowing = count > end.saturating_sub(start).max(1);
-        let (x0, _) = crate::ui::popups::file_browser::recent_clear_x_range(popup, overflowing);
+        let (start, _) = crate::ui::popups::file_browser::list_area(popup, false);
+        let (x0, _) = crate::ui::popups::file_browser::recent_clear_x_range(popup);
 
         app.project_picker_click(x0 as usize, start, area);
         {
@@ -6092,6 +6408,97 @@ mod tests {
         );
     }
 
+    fn app_with_update_result(outcome: update::Outcome) -> App {
+        let mut app = App::with_config(&[], false, Config::default(), None);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(outcome).unwrap();
+        app.update_job = Some(rx);
+        app
+    }
+
+    fn release(version: &str) -> update::Release {
+        update::Release {
+            version: version.into(),
+            bundle: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_new_release_waits_until_nobody_is_typing_and_nothing_is_open() {
+        let mut app = app_with_update_result(update::Outcome::Checked(Ok(Some(release("9.0.0")))));
+        assert!(!app.poll_update(false));
+        app.open_help();
+        assert!(!app.poll_update(true));
+        assert_eq!(app.popup_focus(), Some(PopupFocus::Help));
+        app.close_help();
+        assert!(app.poll_update(true));
+        assert_eq!(app.popup_focus(), Some(PopupFocus::Update));
+        assert!(app.update_job.is_none());
+    }
+
+    #[test]
+    fn a_skipped_release_returns_only_when_asked_for() {
+        let mut app = app_with_update_result(update::Outcome::Checked(Ok(Some(release("9.0.0")))));
+        app.poll_update(true);
+        app.update_prompt_choose(2);
+        assert!(app.update_prompt.is_none());
+        assert_eq!(app.config.skipped_version, "9.0.0");
+
+        for (version, asked, shown) in [
+            ("9.0.0", false, false),
+            ("9.0.0", true, true),
+            ("9.0.1", false, true),
+        ] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(update::Outcome::Checked(Ok(Some(release(version)))))
+                .unwrap();
+            app.update_job = Some(rx);
+            app.update_asked = asked;
+            app.poll_update(true);
+            assert_eq!(app.update_prompt.take().is_some(), shown, "{version}");
+        }
+    }
+
+    #[test]
+    fn a_failed_check_is_quiet_at_startup_and_reported_when_asked_for() {
+        let failed = || update::Outcome::Checked(Err("no network".into()));
+        let mut app = app_with_update_result(failed());
+        assert!(!app.poll_update(true));
+        assert_eq!(app.format_status, None);
+
+        let mut app = app_with_update_result(failed());
+        app.update_asked = true;
+        assert!(app.poll_update(true));
+        assert!(app.word_count_text.contains("no network"));
+    }
+
+    #[test]
+    fn an_install_reports_when_it_is_done_and_is_not_offered_again() {
+        let mut app = app_with_update_result(update::Outcome::Installed(Err("disk full".into())));
+        app.update_prompt = Some(UpdatePrompt::new(release("9.0.0")));
+        assert!(app.poll_update(false));
+        assert!(app.update_prompt.is_none());
+        assert!(app.word_count_text.contains("disk full"));
+
+        let mut app = app_with_update_result(update::Outcome::Installed(Ok(release("9.0.0"))));
+        assert!(!app.poll_update(false), "hidden, and the user is typing");
+        assert!(app.poll_update(true));
+        assert!(app.word_count_text.contains("9.0.0 is installed"));
+        app.close_word_count();
+        app.can_update = true;
+        app.check_for_updates();
+        assert!(app.update_job.is_none());
+        assert!(app.word_count_text.contains("9.0.0 is installed"));
+    }
+
+    #[test]
+    fn a_copy_without_the_installer_points_at_the_releases_page() {
+        let mut app = App::with_config(&[], false, Config::default(), None);
+        app.check_for_updates();
+        assert!(app.update_job.is_none());
+        assert!(app.word_count_text.contains("/releases"));
+    }
+
     #[test]
     fn show_info_popup_reuses_word_count_focus() {
         let mut app = App::new(&[], false);
@@ -6291,16 +6698,10 @@ mod tests {
     fn open_browser_footer_unchanged() {
         let mut app = App::new(&[], false);
         app.browser_origin_is_save = false;
-        // Dir mode: index 1 is the toggle *to* Recent, labelled "[ **Browse** / Recent ]"
-        // (shows both options with active view bolded).
+        // Dir mode: index 1 is the toggle *to* Recent, labelled "[ Recent ]".
         assert_eq!(
             app.browser_footer_labels(),
-            [
-                "[ Up ]",
-                "[ **Browse** / Recent ]",
-                "[ Hidden: off ]",
-                "[ Cancel ]"
-            ]
+            ["[ Up ]", "[ Recent ]", "[ Hidden: off ]", "[ Cancel ]"]
         );
     }
 

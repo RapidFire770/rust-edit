@@ -80,6 +80,12 @@ bundle=$(make_bundle 0.1.0)
 printf '\n' | "$bundle/install.sh"
 [ "$(installed_version)" = "0.2.0" ] || fail "declined downgrade"
 
+bundle=$(make_bundle 0.2.1)
+"$bundle/install.sh" --update </dev/null
+[ "$(installed_version)" = "0.2.1" ] || fail "--update"
+[ ! -e "$SYSTEM_BIN/rust-edit" ] || fail "--update must not ask for the sudo link"
+[ ! -e "$HOME/.local/bin/rust-edit.new" ] || fail "--update left its temporary copy"
+
 bundle=$(make_bundle 0.3.0)
 "$bundle/install.sh" --yes </dev/null
 [ "$(installed_version)" = "0.3.0" ] || fail "--yes update"

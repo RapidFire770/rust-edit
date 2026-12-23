@@ -7,6 +7,32 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 /// Mouse hit-testing and hardware-cursor Y math add this as an offset.
 pub const HEADER_ROWS: u16 = 1;
 
+/// Blank columns between a popup's side borders and its text.
+pub const POPUP_PAD: u16 = 2;
+
+/// Where a popup paints its lines: inside the border, without the right
+/// padding. Each line starts with its own left padding, because a list row
+/// draws its `> ` marker there.
+pub fn popup_lines(popup: Rect) -> Rect {
+    Rect::new(
+        popup.x.saturating_add(1),
+        popup.y.saturating_add(1),
+        popup.width.saturating_sub(2 + POPUP_PAD),
+        popup.height.saturating_sub(2),
+    )
+}
+
+/// The text columns of a popup, with the padding taken off both sides.
+pub fn popup_text(popup: Rect) -> Rect {
+    let lines = popup_lines(popup);
+    Rect::new(
+        lines.x.saturating_add(POPUP_PAD),
+        lines.y,
+        lines.width.saturating_sub(POPUP_PAD),
+        lines.height,
+    )
+}
+
 /// Returns the main three areas: header (1), editor (flex), status (1).
 pub fn main_layout(area: Rect) -> Vec<Rect> {
     Layout::default()
