@@ -344,12 +344,14 @@ pub fn settings_menu_items(idun: bool) -> Vec<String> {
         vec![
             "Configure...".to_string(),
             "Colors...".to_string(),
+            "Check for Updates...".to_string(),
             "Help (Ctrl+G)".to_string(),
         ]
     } else {
         vec![
             "Configure...".to_string(),
             "Themes...".to_string(),
+            "Check for Updates...".to_string(),
             "Help (F1)".to_string(),
         ]
     }
@@ -1001,7 +1003,7 @@ mod tests {
         assert_eq!(rect.x, 22);
         assert_eq!(rect.y, crate::ui::layout::HEADER_ROWS);
         assert_eq!(rect.width, 26);
-        assert_eq!(rect.height, 5);
+        assert_eq!(rect.height, 6);
     }
 
     #[test]

@@ -4,12 +4,14 @@ set -eu
 
 usage() {
   cat <<'EOF'
-Usage: ./install.sh [--yes] [--uninstall]
+Usage: ./install.sh [--yes] [--update] [--uninstall]
 
 Install rust-edit into ~/.local/bin and add a Rust-Edit application
 menu entry. The desktop opens that entry in your default terminal.
 
   --yes        answer yes to update, reinstall, downgrade, and uninstall
+  --update     what the editor runs for you: replace the installed copy
+               without any question, and leave the sudo link as it is
   --uninstall  remove the program, menu entry, icon, and bundled docs
 
 After installation, run rust-edit-uninstall from any directory. Settings
@@ -23,10 +25,12 @@ EOF
 }
 
 YES=0
+UPDATE=0
 UNINSTALL=0
 for arg in "$@"; do
   case "$arg" in
     --yes) YES=1 ;;
+    --update) YES=1; UPDATE=1 ;;
     --uninstall) UNINSTALL=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; usage >&2; exit 1 ;;
@@ -263,7 +267,9 @@ if [ -x "$BIN" ]; then
 fi
 
 install -d "$BIN_DIR" "$APP_DIR" "$ICON_DIR" "$DOC_DIR"
-install -m 0755 "$ROOT/rust-edit" "$BIN"
+# A copy that is cut short must not leave a broken program behind.
+install -m 0755 "$ROOT/rust-edit" "$BIN.new"
+mv -f "$BIN.new" "$BIN"
 install -m 0755 "$ROOT/install.sh" "$INSTALLED_SCRIPT"
 install -m 0644 "$ROOT/logo.svg" "$ICON"
 install -m 0644 "$ROOT/README.md" "$DOC_DIR/README.md"
@@ -293,7 +299,9 @@ StartupNotify=false
 EOF
 chmod 644 "$DESKTOP"
 refresh_caches
-link_system_bin
+if [ "$UPDATE" -eq 0 ]; then
+  link_system_bin
+fi
 
 echo "Installed rust-edit $pkg"
 echo "  Source:  $ROOT"

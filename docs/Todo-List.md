@@ -15,7 +15,7 @@
 - [x] In idun mode the [<] and [>] buttons and cursor key movement option to move a sidebar from one side to the other should be disabled as those sidebars are full screen windows when open so the user cannot actually move them from one side to the other. All the user can see when using the cursor key to move the sidebar is the boarder move from one side of the screen to the other.
 - [x] The left sidebar title bar with the [>][x] buttons stops a column short of the separator next to the editor, while the right sidebar title bar sits flush against its separator. The blank column is the sidebar scrollbar column, which the title bar did not cover on either side.
 - [x] There is no highlight on which tab is currently selected when running in idun mode on the C64 via the idun cartridge. The cartridge draws foreground only, so the active tab uses the selection color and the other tabs use chrome.
-- [ ] Check all popup dialog boxes buttons and text for visual consistency and fix them as some do not have correct spacing from the edges of the popup box so text and buttons are running up against the edges and do not have equal spacing on both sides.
+- [x] Check all popup dialog boxes buttons and text for visual consistency and fix them as some do not have correct spacing from the edges of the popup box so text and buttons are running up against the edges and do not have equal spacing on both sides.
 
 ### Major:
 
@@ -72,5 +72,6 @@
   - A tool to convert the .bas files open in the program into runnable .prg files for the C64. Needs to work with either numbered lines or written with labels in the way the VS64 extension for vs code works with labels. Examples for label lines are the diceroll program in `$HOME/Documents/Programming/C64/dice-roll` and for file conversion the programs in `$HOME/Documents/Programming/C64/whisper64-extended` 
   - Conversion tool should be runnable from within the program or just from the command line without opening the full program.
 - [x] Add an Arm build for standard Raspberry Pi devices and the Idun cartridge build to the package.sh script.
-- [ ] Make the undo function work more like a proper text and code editor instead of how it currently undoes typed words 1 letter at a time. Currently it feels quicker to just highlight a whole word or multiple words and delete them than it is to use the ctrl+z for undo to try to go back and undo a mistake.
-- [ ] Design a way to update the installed program to a new release from github. Popup when the program starts and tell the user a new version is available and ask if they want to update.
+- [x] Make the undo function work more like a proper text and code editor instead of how it currently undoes typed words 1 letter at a time. Currently it feels quicker to just highlight a whole word or multiple words and delete them than it is to use the ctrl+z for undo to try to go back and undo a mistake.
+- [x] Design a way to update the installed program to a new release from github. Popup when the program starts and tell the user a new version is available and ask if they want to update.
+- [x] Project browser sidebar to allow creation and deletion of folders and moving or copying existing files.

@@ -9,7 +9,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::{idun_button_line, ButtonRow};
+use crate::ui::button::{button_line, idun_button_line, ButtonRow};
+use crate::ui::layout::{popup_lines, popup_text};
 use crate::ui::scrollbar::{self, OverflowBar};
 use crate::App;
 
@@ -251,16 +252,12 @@ pub fn scrollbar_rect(popup: Rect) -> Rect {
     )
 }
 
-/// Exclusive screen-x range of `[x]`. When the list overflows, the range
-/// ends at the scrollbar column.
-pub fn clear_x_range(popup: Rect, overflowing: bool) -> (u16, u16) {
-    let inner_end = if overflowing {
-        popup.x + popup.width.saturating_sub(2)
-    } else {
-        popup.x + popup.width.saturating_sub(1)
-    };
-    let start = inner_end.saturating_sub(CLEAR_LABEL.chars().count() as u16);
-    (start, inner_end)
+/// Exclusive screen-x range of `[x]`. It ends at the text edge, left of the
+/// scrollbar column.
+pub fn clear_x_range(popup: Rect) -> (u16, u16) {
+    let text = popup_text(popup);
+    let end = text.x + text.width;
+    (end.saturating_sub(CLEAR_LABEL.chars().count() as u16), end)
 }
 
 fn contains(rect: Rect, x: u16, y: u16) -> bool {
@@ -286,7 +283,7 @@ pub fn hit_test(
     let scroll = scroll.min(words.len().saturating_sub(viewport));
     if y == footer_y(popup) {
         let labels = footer_labels();
-        let ranges = ButtonRow::button_x_ranges(popup.x.saturating_add(1), &labels);
+        let ranges = ButtonRow::button_x_ranges(popup, &labels, idun);
         if let Some(index) = ranges
             .iter()
             .position(|(start, end)| x >= *start && x < *end)
@@ -304,7 +301,7 @@ pub fn hit_test(
         }
         let index = scroll + (y - list_top) as usize;
         if index < words.len() {
-            let (start, end) = clear_x_range(popup, overflowing);
+            let (start, end) = clear_x_range(popup);
             if x >= start && x < end {
                 return DictionaryHit::Clear(index);
             }
@@ -314,15 +311,10 @@ pub fn hit_test(
     DictionaryHit::Inside
 }
 
-/// Inner text row of the editor field. One column in from each side border,
-/// and one column in from the left padding space.
+/// Text row of the editor field, inside the popup padding.
 pub fn editor_field_rect(popup: Rect) -> Rect {
-    Rect::new(
-        popup.x.saturating_add(2),
-        popup.y.saturating_add(2),
-        popup.width.saturating_sub(4),
-        1,
-    )
+    let text = popup_text(popup);
+    Rect::new(text.x, text.y.saturating_add(1), text.width, 1)
 }
 
 pub fn editor_button_y(popup: Rect) -> u16 {
@@ -351,7 +343,7 @@ pub fn editor_hit(area: Rect, x: u16, y: u16, idun: bool) -> EditorHit {
     }
     if y == editor_button_y(popup) {
         let labels = editor_labels();
-        let ranges = ButtonRow::button_x_ranges(popup.x.saturating_add(1), &labels);
+        let ranges = ButtonRow::button_x_ranges(popup, &labels, idun);
         if let Some(index) = ranges
             .iter()
             .position(|(start, end)| x >= *start && x < *end)
@@ -374,27 +366,6 @@ fn ellipsize(word: &str, width: usize, clip: char) -> String {
     out
 }
 
-fn button_line(
-    labels: &[&'static str],
-    buttons_focused: bool,
-    selected: usize,
-    hover: Option<usize>,
-    accent: Style,
-    dim: Style,
-) -> Line<'static> {
-    let mut spans = vec![Span::raw("  ")];
-    for (index, label) in labels.iter().enumerate() {
-        if index > 0 {
-            spans.push(Span::raw("   "));
-        }
-        let hovered = hover == Some(index);
-        let chosen = buttons_focused && hover.is_none() && selected == index;
-        let style = if hovered || chosen { accent } else { dim };
-        spans.push(Span::styled(*label, style));
-    }
-    Line::from(spans)
-}
-
 fn field_line(
     draft: &str,
     caret: usize,
@@ -403,7 +374,7 @@ fn field_line(
     dim: Style,
     caret_style: Style,
 ) -> Line<'static> {
-    let mut spans = vec![Span::raw(" ")];
+    let mut spans = vec![Span::raw("  ")];
     spans.extend(crate::ui::text_field::field_spans(
         draft,
         caret,
@@ -427,9 +398,8 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         .fg(Color::from(&theme.accent))
         .add_modifier(Modifier::BOLD);
     let dim = Style::default().fg(Color::from(&theme.editor_fg));
-    let inner_cols = (popup.width as usize).saturating_sub(2);
-    let line_cols = inner_cols.saturating_sub(if overflowing { 1 } else { 0 });
-    let word_cols = line_cols.saturating_sub(2 + CLEAR_LABEL.chars().count());
+    let word_cols =
+        (popup_text(popup).width as usize).saturating_sub(1 + CLEAR_LABEL.chars().count());
 
     let mut lines = Vec::new();
     for row in 0..viewport {
@@ -448,7 +418,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
             lines.push(Line::from(vec![
                 Span::styled(prefix, style),
                 Span::styled(shown, style),
-                Span::raw(" ".repeat(gap)),
+                Span::raw(" ".repeat(gap + 1)),
                 Span::styled(CLEAR_LABEL, style),
             ]));
         } else if state.words.is_empty() && row == 0 {
@@ -459,18 +429,16 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     }
     lines.push(Line::from(""));
     let footer_labels = footer_labels();
+    let focused =
+        (state.focus == DictionaryFocus::Buttons && state.editor.is_none()).then_some(state.button);
     let list_footer = if app.idun {
-        let sel = (state.focus == DictionaryFocus::Buttons && state.editor.is_none())
-            .then_some(state.button);
-        idun_button_line(&footer_labels, sel, theme)
+        idun_button_line(&footer_labels, focused, theme)
     } else {
         button_line(
             &footer_labels,
-            state.focus == DictionaryFocus::Buttons && state.editor.is_none(),
-            state.button,
-            state.button_hover,
-            accent,
-            dim,
+            state.button_hover.or(focused),
+            popup.width,
+            theme,
         )
     };
     lines.push(list_footer);
@@ -483,7 +451,8 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         block = block.border_set(crate::idun::ASCII_BORDER);
     }
     f.render_widget(Clear, popup);
-    f.render_widget(Paragraph::new(lines).block(block).style(dim), popup);
+    f.render_widget(block, popup);
+    f.render_widget(Paragraph::new(lines).style(dim), popup_lines(popup));
     if overflowing {
         scrollbar::render(
             f,
@@ -494,7 +463,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     }
 
     if let Some(editor) = &state.editor {
-        render_editor(f, area, theme, editor, accent, dim, app.idun);
+        render_editor(f, area, theme, editor, dim, app.idun);
     }
 }
 
@@ -503,12 +472,13 @@ fn render_editor(
     area: Rect,
     theme: &Theme,
     editor: &DictionaryEditor,
-    accent: Style,
     dim: Style,
     idun: bool,
 ) {
     let popup = editor_rect(area, idun);
     let field = editor_field_rect(popup);
+    let labels = editor_labels();
+    let focused = (editor.focus == EditorFocus::Buttons).then_some(editor.button);
     let mut lines = vec![
         Line::from(""),
         field_line(
@@ -521,18 +491,9 @@ fn render_editor(
         ),
         Line::from(""),
         if idun {
-            let labels = editor_labels();
-            let sel = (editor.focus == EditorFocus::Buttons).then_some(editor.button);
-            idun_button_line(&labels, sel, theme)
+            idun_button_line(&labels, focused, theme)
         } else {
-            button_line(
-                &editor_labels(),
-                editor.focus == EditorFocus::Buttons,
-                editor.button,
-                editor.button_hover,
-                accent,
-                dim,
-            )
+            button_line(&labels, editor.button_hover.or(focused), popup.width, theme)
         },
         Line::from(""),
     ];
@@ -553,7 +514,8 @@ fn render_editor(
         block = block.border_set(crate::idun::ASCII_BORDER);
     }
     f.render_widget(Clear, popup);
-    f.render_widget(Paragraph::new(lines).block(block).style(dim), popup);
+    f.render_widget(block, popup);
+    f.render_widget(Paragraph::new(lines).style(dim), popup_lines(popup));
 }
 
 #[cfg(test)]
@@ -574,18 +536,11 @@ mod tests {
     }
 
     #[test]
-    fn clear_x_range_sits_left_of_the_border_when_the_list_fits() {
+    fn clear_x_range_ends_at_the_text_edge_left_of_the_scrollbar() {
         let popup = dictionary_rect(area(), false);
-        let (start, end) = clear_x_range(popup, false);
-        assert_eq!(end, popup.x + popup.width - 1);
-        assert_eq!(end - start, 3);
-    }
-
-    #[test]
-    fn clear_x_range_sits_left_of_the_scrollbar_when_overflowing() {
-        let popup = dictionary_rect(area(), false);
-        let (start, end) = clear_x_range(popup, true);
-        assert_eq!(end, popup.x + popup.width - 2);
+        let (start, end) = clear_x_range(popup);
+        assert_eq!(end, popup.x + popup.width - 3);
+        assert!(end <= scrollbar_rect(popup).x);
         assert_eq!(end - start, 3);
     }
 
@@ -598,13 +553,13 @@ mod tests {
             hit_test(area(), &words, 0, popup.x + 4, row_y, false),
             DictionaryHit::Row(0)
         );
-        let (start, _) = clear_x_range(popup, false);
+        let (start, _) = clear_x_range(popup);
         assert_eq!(
             hit_test(area(), &words, 0, start, row_y, false),
             DictionaryHit::Clear(0)
         );
         let labels = footer_labels();
-        let ranges = ButtonRow::button_x_ranges(popup.x + 1, &labels);
+        let ranges = ButtonRow::button_x_ranges(popup, &labels, false);
         let footer = footer_y(popup);
         for (index, (x, _)) in ranges.iter().enumerate() {
             assert_eq!(
@@ -640,7 +595,7 @@ mod tests {
             1
         );
         let labels = editor_labels();
-        let ranges = ButtonRow::button_x_ranges(popup.x + 1, &labels);
+        let ranges = ButtonRow::button_x_ranges(popup, &labels, false);
         let y = editor_button_y(popup);
         assert_eq!(
             editor_hit(area(), ranges[0].0, y, false),

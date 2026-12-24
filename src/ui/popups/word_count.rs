@@ -7,14 +7,15 @@ use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::theme::Theme;
+use crate::ui::layout::popup_text;
 
 fn info_popup_rect(area: Rect, text: &str, idun: bool) -> Rect {
     if idun {
         return area;
     }
     let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
-    let w = (longest.saturating_add(4).clamp(40, 72) as u16).min(area.width);
-    let inner_w = (w.saturating_sub(2) as usize).max(1);
+    let w = (longest.saturating_add(6).clamp(40, 72) as u16).min(area.width);
+    let inner_w = (popup_text(Rect::new(0, 0, w, 3)).width as usize).max(1);
     let visual_rows: usize = text
         .lines()
         .map(|line| {
@@ -34,7 +35,7 @@ fn info_popup_rect(area: Rect, text: &str, idun: bool) -> Rect {
 
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, title: &str, text: &str, idun: bool) {
     let mut block = Block::default()
-        .title(title)
+        .title(format!(" {title} "))
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
     if idun {
@@ -44,14 +45,17 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, title: &str, text: &str,
     let lines: Vec<Line> = text.lines().map(|l| Line::from(l.to_string())).collect();
 
     let para = Paragraph::new(lines)
-        .block(block)
         .wrap(Wrap { trim: false })
         .style(Style::default().fg(Color::from(&theme.editor_fg)));
 
     let popup = info_popup_rect(area, text, idun);
 
     f.render_widget(ratatui::widgets::Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    let mut text_area = popup_text(popup);
+    text_area.y += 1;
+    text_area.height = text_area.height.saturating_sub(1);
+    f.render_widget(para, text_area);
 }
 
 #[cfg(test)]

@@ -39,6 +39,7 @@ fn sample_syntax<'a>(app: &'a App) -> Line<'a> {
     let p = &app.idun_palette;
     let gap = || Span::raw("  ");
     Line::from(vec![
+        gap(),
         Span::styled("text", p.style(IdunRole::Text)),
         gap(),
         Span::styled("// comment", p.style(IdunRole::Comment)),
@@ -61,6 +62,7 @@ fn sample_ui<'a>(app: &'a App) -> Line<'a> {
     let p = &app.idun_palette;
     let gap = || Span::raw("  ");
     Line::from(vec![
+        gap(),
         Span::styled("menu", p.style(IdunRole::Menu)),
         gap(),
         Span::styled("status", p.style(IdunRole::Status)),
@@ -82,7 +84,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App) {
     let selection = palette.style(IdunRole::Selection);
 
     let block = Block::default()
-        .title("Colors")
+        .title(" Colors ")
         .borders(Borders::ALL)
         .border_set(ASCII_BORDER)
         .style(app.theme.editor_bg_style());

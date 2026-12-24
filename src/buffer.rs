@@ -578,6 +578,9 @@ pub struct Buffer {
     )>,
     /// Max undo depth (keeps memory reasonable).
     max_undo: usize,
+    /// The open undo step that the next typed or deleted character may join.
+    /// `None` after a save, so undo can stop at the saved text.
+    edit_run: Option<EditRun>,
     /// Text as last loaded or saved. Undo and redo compare against it, so
     /// stepping back to the saved text clears the modified mark and stepping
     /// away from it sets the mark, whichever stack the step came from.
@@ -588,6 +591,26 @@ pub struct Buffer {
     /// `None` with `force_rehighlight` means the next fill starts at line 0.
     pub local_edit_from: Option<usize>,
     pub force_rehighlight: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditKind {
+    /// Typed characters. `after_space` is true when the last one was whitespace.
+    Type {
+        after_space: bool,
+    },
+    Backspace,
+    Delete,
+}
+
+/// Where the last single-character edit left the buffer. Another edit bumps
+/// `generation` and moving the caret away changes `cursor`. Either one ends the
+/// run. A caret that comes back to the same place before the next key does not.
+#[derive(Debug, Clone, Copy)]
+struct EditRun {
+    kind: EditKind,
+    generation: u64,
+    cursor: usize,
 }
 
 impl Default for Buffer {
@@ -625,6 +648,7 @@ impl Buffer {
             undo_stack: Vec::with_capacity(32),
             redo_stack: Vec::new(),
             max_undo: 100,
+            edit_run: None,
             saved_rope: Rope::new(),
             wrap_cache: None,
             local_edit_from: None,
@@ -674,6 +698,7 @@ impl Buffer {
             undo_stack: Vec::with_capacity(32),
             redo_stack: Vec::new(),
             max_undo: 100,
+            edit_run: None,
             saved_rope: rope.clone(),
             wrap_cache: None,
             local_edit_from: None,
@@ -846,6 +871,35 @@ impl Buffer {
         self.redo_stack.clear();
     }
 
+    /// Push an undo snapshot unless this edit continues the open run. A run of
+    /// typing ends where a new word starts, so one undo removes one word and
+    /// the spaces after it. A run of Backspace or Delete is one step.
+    fn push_undo_for_run(&mut self, next: EditKind) {
+        let joins = self.selection.is_none()
+            && self.edit_run.is_some_and(|run| {
+                run.generation == self.generation
+                    && run.cursor == self.cursor
+                    && match (run.kind, next) {
+                        (
+                            EditKind::Type { after_space: prev },
+                            EditKind::Type { after_space: now },
+                        ) => now || !prev,
+                        (prev, now) => prev == now,
+                    }
+            });
+        if !joins {
+            self.push_undo();
+        }
+    }
+
+    fn continue_run(&mut self, kind: EditKind) {
+        self.edit_run = Some(EditRun {
+            kind,
+            generation: self.generation,
+            cursor: self.cursor,
+        });
+    }
+
     #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
@@ -925,6 +979,10 @@ impl Buffer {
     /// Insert text at cursor. Clears selection if present (replace selection behavior later).
     pub fn insert(&mut self, text: &str) {
         self.push_undo();
+        self.insert_without_undo(text);
+    }
+
+    fn insert_without_undo(&mut self, text: &str) {
         self.selection_anchor = None;
 
         let len = self.rope.len_bytes();
@@ -960,14 +1018,23 @@ impl Buffer {
         self.adjust_scroll();
     }
 
-    /// Insert a single char (convenience for typing).
+    /// Insert one typed char. Consecutive chars of a word share an undo step.
     pub fn insert_char(&mut self, ch: char) {
-        self.insert(&ch.to_string());
+        let kind = EditKind::Type {
+            after_space: ch.is_whitespace(),
+        };
+        self.push_undo_for_run(kind);
+        self.insert_without_undo(ch.encode_utf8(&mut [0; 4]));
+        self.continue_run(kind);
     }
 
     /// Delete the char before cursor (backspace), or selection if present.
     pub fn backspace(&mut self) {
-        self.push_undo();
+        if self.selection.is_none() && self.cursor == 0 {
+            return;
+        }
+        self.push_undo_for_run(EditKind::Backspace);
+        let one_char = self.selection.is_none();
         self.selection_anchor = None;
 
         let len = self.rope.len_bytes();
@@ -1007,6 +1074,9 @@ impl Buffer {
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
+        if one_char {
+            self.continue_run(EditKind::Backspace);
+        }
     }
 
     /// Replace `[range.start, range.end)` with `text` as one undo step.
@@ -1036,7 +1106,11 @@ impl Buffer {
 
     /// Delete the char after cursor (delete key).
     pub fn delete(&mut self) {
-        self.push_undo();
+        if self.selection.is_none() && self.cursor >= self.rope.len_bytes() {
+            return;
+        }
+        self.push_undo_for_run(EditKind::Delete);
+        let one_char = self.selection.is_none();
         self.selection_anchor = None;
 
         let len = self.rope.len_bytes();
@@ -1081,6 +1155,9 @@ impl Buffer {
         self.is_modified = true;
         self.bump_generation();
         self.adjust_scroll();
+        if one_char {
+            self.continue_run(EditKind::Delete);
+        }
     }
 
     /// Extend the selection to `new_cursor`, keeping a stable anchor. If there is
@@ -1933,6 +2010,7 @@ impl Buffer {
     pub fn mark_saved(&mut self) {
         self.saved_rope = self.rope.clone();
         self.is_modified = false;
+        self.edit_run = None;
     }
 
     /// Set path + re-detect language + clear modified.
@@ -1942,6 +2020,12 @@ impl Buffer {
         self.path = Some(path);
         self.mark_saved();
         self.disk_gone_notified = false;
+    }
+
+    /// The file was renamed on disk. Unsaved edits and undo stay.
+    pub fn moved_to(&mut self, path: PathBuf) {
+        self.language = Language::from_path(&path);
+        self.path = Some(path);
     }
 
     // ===== Word-wrap-aware scroll/cursor helpers =====
@@ -2809,6 +2893,123 @@ mod tests {
         assert!(b.can_redo());
         b.redo();
         assert_eq!(b.text(), "hello");
+    }
+
+    fn type_text(b: &mut Buffer, text: &str) {
+        for ch in text.chars() {
+            b.insert_char(ch);
+        }
+    }
+
+    #[test]
+    fn undo_removes_typed_text_one_word_at_a_time() {
+        let mut b = Buffer::new();
+        type_text(&mut b, "one two  three");
+        b.undo();
+        assert_eq!(b.text(), "one two  ");
+        b.undo();
+        assert_eq!(b.text(), "one ");
+        b.undo();
+        assert_eq!(b.text(), "");
+        assert!(!b.can_undo());
+        b.redo();
+        b.redo();
+        assert_eq!(b.text(), "one two  ");
+        assert_eq!(b.cursor, 9);
+    }
+
+    #[test]
+    fn a_new_line_is_its_own_undo_step() {
+        let mut b = Buffer::new();
+        type_text(&mut b, "one");
+        b.newline_with_indent(4);
+        type_text(&mut b, "two");
+        b.undo();
+        assert_eq!(b.text(), "one\n");
+        b.undo();
+        assert_eq!(b.text(), "one");
+        b.undo();
+        assert_eq!(b.text(), "");
+    }
+
+    #[test]
+    fn held_backspace_and_held_delete_are_one_undo_each() {
+        let mut b = Buffer::from_str("one two three", None);
+        b.cursor = 7;
+        for _ in 0..4 {
+            b.backspace();
+        }
+        for _ in 0..6 {
+            b.delete();
+        }
+        assert_eq!(b.text(), "one");
+        b.undo();
+        assert_eq!(b.text(), "one three");
+        b.undo();
+        assert_eq!(b.text(), "one two three");
+        assert_eq!(b.cursor, 7);
+    }
+
+    #[test]
+    fn deleting_a_selection_is_a_separate_undo_from_the_next_delete() {
+        let mut b = Buffer::from_str("one two three", None);
+        b.cursor = 3;
+        b.selection = Some(0..3);
+        b.delete();
+        b.delete();
+        assert_eq!(b.text(), "two three");
+        b.undo();
+        assert_eq!(b.text(), " two three");
+    }
+
+    #[test]
+    fn typing_after_a_caret_move_or_a_backspace_starts_a_new_undo_step() {
+        let mut b = Buffer::new();
+        type_text(&mut b, "abcd");
+        b.move_cursor(-2, false);
+        type_text(&mut b, "xy");
+        b.backspace();
+        type_text(&mut b, "z");
+        assert_eq!(b.text(), "abxzcd");
+        b.undo();
+        assert_eq!(b.text(), "abxcd");
+        b.undo();
+        assert_eq!(b.text(), "abxycd");
+        b.undo();
+        assert_eq!(b.text(), "abcd");
+    }
+
+    #[test]
+    fn typing_over_a_selection_undoes_with_the_word_that_replaced_it() {
+        let mut b = Buffer::from_str("say teh now", None);
+        b.cursor = 7;
+        b.selection = Some(4..7);
+        type_text(&mut b, "the");
+        assert_eq!(b.text(), "say the now");
+        b.undo();
+        assert_eq!(b.text(), "say teh now");
+        assert_eq!(b.selection, Some(4..7));
+    }
+
+    #[test]
+    fn undo_stops_at_a_save_made_in_the_middle_of_a_word() {
+        let mut b = Buffer::new();
+        type_text(&mut b, "half");
+        b.mark_saved();
+        type_text(&mut b, "way");
+        b.undo();
+        assert_eq!(b.text(), "half");
+        assert!(!b.is_modified);
+    }
+
+    #[test]
+    fn backspace_at_the_start_and_delete_at_the_end_change_nothing() {
+        let mut b = Buffer::from_str("ab", None);
+        b.backspace();
+        b.cursor = 2;
+        b.delete();
+        assert!(!b.is_modified);
+        assert!(!b.can_undo());
     }
 
     #[test]

@@ -12,12 +12,13 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::idun_button_line;
+use crate::ui::button::{button_line, idun_button_line};
+use crate::ui::layout::popup_lines;
 use crate::App;
 
 /// Number of editable rows. Kept in sync with the match arms in
 /// `App::configure_adjust` and the render loop below.
-pub const ROW_COUNT: usize = 6;
+pub const ROW_COUNT: usize = 7;
 
 // Row indices — single source of truth so App + render + mouse agree.
 pub const ROW_TAB_SIZE: usize = 0;
@@ -26,15 +27,16 @@ pub const ROW_LINE_NUMBERS: usize = 2;
 pub const ROW_AUTO_RELOAD: usize = 3;
 pub const ROW_SPELLCHECK: usize = 4;
 pub const ROW_SYNTAX: usize = 5;
+pub const ROW_CHECK_UPDATES: usize = 6;
 
-/// Inner content height of the popup (title + blank + 6 rows + blank + footer).
+/// Borders, blank, heading, blank, 7 rows, blank, footer, blank.
 pub const POPUP_W: u16 = 46;
-pub const POPUP_H: u16 = 12;
+pub const POPUP_H: u16 = 15;
 
 // Row content geometry, shared by the render loop and the mouse hit-test so
 // they cannot drift apart. Each row is: prefix + padded label + value.
 const PREFIX_LEN: u16 = 2; // "> " (active) / "  " (inactive)
-const LABEL_LEN: u16 = 19; // fixed padded label width ("Syntax highlighting")
+const LABEL_LEN: u16 = 21; // "Syntax highlighting" plus a gap before the value
                            // The tab-size value is "< N >" (N is 1..=8, always one digit). Offsets from
                            // the value's start column.
 const TAB_DEC_OFFSET: u16 = 0; // "<"
@@ -57,15 +59,15 @@ pub fn footer_labels() -> [&'static str; 2] {
 
 /// Screen y of the footer button row, given the popup rect.
 pub fn footer_row_y(popup: Rect) -> u16 {
-    // border + "Settings" + blank + 6 rows + blank. Footer is the next row.
-    popup.y + 10
+    // border + blank + "Settings" + blank + 7 rows + blank.
+    popup.y + 12
 }
 
 /// Inner-row y positions (absolute screen coords) for each editable row, so the
 /// mouse handler can hit-test without re-deriving the layout.
 pub fn row_ys(popup: Rect) -> [u16; ROW_COUNT] {
-    let start = popup.y + 1 + 1 + 1;
-    [start, start + 1, start + 2, start + 3, start + 4, start + 5]
+    // border + blank + "Settings" + blank.
+    std::array::from_fn(|row| popup.y + 4 + row as u16)
 }
 
 /// Screen x of the tab-size row's "<" (decrease) and ">" (increase) arrows.
@@ -79,7 +81,7 @@ pub fn tab_size_arrow_xs(popup: Rect) -> (u16, u16) {
 pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let popup = configure_rect(area, app.idun);
     let mut block = Block::default()
-        .title("Configure")
+        .title(" Configure ")
         .borders(Borders::ALL)
         .style(theme.editor_bg_style());
     if app.idun {
@@ -98,7 +100,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         .fg(Color::from(&theme.editor_fg))
         .add_modifier(Modifier::DIM);
 
-    // Build the four rows. Each row: label (left), value (right). The selected
+    // Build the rows. Each row: label (left), value (right). The selected
     // or hovered row is rendered with the accent style; the value cell is what
     // the mouse click handler targets for toggles/steppers.
     let cfg = &app.config;
@@ -129,10 +131,15 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
             }
             .to_string(),
         ),
+        (
+            "Check for updates".to_string(),
+            if cfg.check_updates { "[x]" } else { "[ ]" }.to_string(),
+        ),
     ];
 
-    let mut lines: Vec<Line> = Vec::with_capacity(8);
-    lines.push(Line::from(Span::styled("Settings (live)", dim_italic)));
+    let mut lines: Vec<Line> = Vec::with_capacity(12);
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("  Settings (live)", dim_italic)));
     lines.push(Line::from(""));
 
     for (i, (label, value)) in rows.iter().enumerate() {
@@ -155,24 +162,15 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     let footer = if app.idun {
         idun_button_line(&labels, None, theme)
     } else {
-        let mut spans: Vec<Span> = Vec::new();
-        spans.push(Span::raw("  "));
-        for (i, l) in labels.iter().enumerate() {
-            if i > 0 {
-                spans.push(Span::raw("   "));
-            }
-            let hovered = app.configure_button_hover == Some(i);
-            let style = if hovered { accent } else { dim };
-            spans.push(Span::styled(*l, style));
-        }
-        Line::from(spans)
+        button_line(&labels, app.configure_button_hover, popup.width, theme)
     };
     lines.push(footer);
 
-    let para = Paragraph::new(lines).block(block).style(dim);
+    let para = Paragraph::new(lines).style(dim);
 
     f.render_widget(ratatui::widgets::Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    f.render_widget(para, popup_lines(popup));
 }
 
 #[cfg(test)]
@@ -180,16 +178,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn syntax_row_is_last_and_the_popup_is_one_row_taller() {
-        assert_eq!(ROW_COUNT, 6);
-        assert_eq!(ROW_SYNTAX, 5);
-        assert_eq!(LABEL_LEN, 19);
-        assert_eq!(POPUP_H, 12);
-        assert!("Syntax highlighting".chars().count() <= LABEL_LEN as usize);
+    fn rows_are_in_order_and_the_longest_label_leaves_a_gap() {
+        assert!("Syntax highlighting".chars().count() < LABEL_LEN as usize);
         let popup = Rect::new(10, 2, POPUP_W, POPUP_H);
         let ys = row_ys(popup);
         assert_eq!(ys[ROW_SYNTAX], ys[ROW_SPELLCHECK] + 1);
-        assert_eq!(footer_row_y(popup), popup.y + 10);
+        assert_eq!(footer_row_y(popup), ys[ROW_COUNT - 1] + 2);
+        assert_eq!(footer_row_y(popup), popup.y + POPUP_H - 3);
     }
 
     #[test]

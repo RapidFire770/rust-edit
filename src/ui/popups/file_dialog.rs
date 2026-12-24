@@ -17,6 +17,7 @@ use ratatui::Frame;
 
 use crate::theme::Theme;
 use crate::ui::button::{idun_button_line, ButtonRow};
+use crate::ui::layout::{popup_lines, popup_text};
 
 /// Footer button labels in display order. Used by both the renderer and the
 /// mouse hit-test so they always agree.
@@ -40,7 +41,7 @@ pub fn file_dialog_rect(area: Rect, idun: bool) -> Rect {
 }
 
 /// Returns the screen y-coordinate of the button row in the file dialog popup.
-/// The paragraph has 7 lines (indices 0–6), button is at index 6.
+/// The paragraph has 8 lines (indices 0–7), button is at index 6.
 /// The Block border adds +1 to the y offset.
 pub fn file_dialog_button_row(popup: Rect) -> u16 {
     popup.y + 1 + 6
@@ -55,7 +56,7 @@ pub fn render(
     message: &str,
     app: &crate::App,
 ) {
-    let title = if is_save { "Save As" } else { "Open File" };
+    let title = if is_save { " Save As " } else { " Open File " };
     let popup = file_dialog_rect(area, app.idun);
 
     let mut block = Block::default()
@@ -68,9 +69,8 @@ pub fn render(
 
     let text_style = Style::default().fg(Color::from(&theme.editor_fg));
     let caret_style = crate::ui::text_field::caret_cell_style(theme);
-    let inner_w = (popup.width.saturating_sub(2)) as usize;
-    let field_w = inner_w.saturating_sub(2).max(1);
-    let mut path_spans = vec![Span::styled("> ", text_style)];
+    let field_w = (popup_text(popup).width as usize).saturating_sub(2).max(1);
+    let mut path_spans = vec![Span::styled("  > ", text_style)];
     path_spans.extend(crate::ui::text_field::field_spans(
         path_input,
         path_input.chars().count(),
@@ -93,25 +93,25 @@ pub fn render(
     let btn_line = if app.idun {
         idun_button_line(&labels, Some(app.file_dialog_selected.min(2)), theme)
     } else {
-        btn_row.render(theme)
+        btn_row.render(theme, popup.width)
     };
 
     let lines = vec![
-        Line::from("Path:"),
+        Line::from(""),
+        Line::from("  Path:"),
         Line::from(path_spans),
         Line::from(""),
-        Line::from(message),
-        Line::from(""),
+        Line::from(format!("  {message}")),
         Line::from(""),
         btn_line,
+        Line::from(""),
     ];
 
-    let para = Paragraph::new(lines)
-        .block(block)
-        .style(Style::default().fg(Color::from(&theme.editor_fg)));
+    let para = Paragraph::new(lines).style(Style::default().fg(Color::from(&theme.editor_fg)));
 
     f.render_widget(ratatui::widgets::Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    f.render_widget(para, popup_lines(popup));
 }
 
 #[cfg(test)]

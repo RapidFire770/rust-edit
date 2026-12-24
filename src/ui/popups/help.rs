@@ -8,6 +8,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
+use crate::ui::layout::popup_text;
 use crate::ui::scrollbar::{self, OverflowBar};
 
 /// Which help tab is shown.
@@ -44,33 +45,25 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                 ("Project Browser", "Show or hide that folder's tree"),
                 ("Ctrl+S", "Save"),
                 ("Ctrl+Alt+S", "Save As"),
-                ("Read-only", "Save warns when you cannot write the file"),
+                ("Read-only", "Save warns when the file is read-only"),
                 ("Ctrl+W", "Close tab"),
                 ("Ctrl+Q", "Quit"),
-                (
-                    "Disk change",
-                    "Prompt to reload a file edited outside the editor",
-                ),
-                (
-                    "[ Always ]",
-                    "Reload this file silently for the rest of the session",
-                ),
+                ("Disk change", "Prompt to reload a file edited"),
+                ("", "outside the editor"),
+                ("[ Always ]", "Reload this file silently for the"),
+                ("", "rest of the session"),
                 ("[ Browse ]", "Open the file browser from Open/Save As"),
-                (
-                    "[ Use folder ]",
-                    "Save As browse: save into the current folder using Name",
-                ),
-                ("Name:", "Save As browse: type the new filename here"),
-                ("↑/↓ Enter", "Browse: navigate / enter dir, or pick a file"),
+                ("[ Use folder ]", "Save As browse: save into the current"),
+                ("", "folder using Name"),
+                ("Name:", "Save As browse: type the new filename"),
+                ("↑/↓ Enter", "Browse: enter a folder or pick a file"),
                 ("Backspace/←/h", "Directory browse: go up one directory"),
                 ("Ctrl+H", "Hidden files: browse or project"),
-                (
-                    "Tab",
-                    "Browse: cycle focus (Save As: list → Name → buttons)",
-                ),
+                ("Tab", "Browse: cycle focus"),
+                ("", "(Save As: list → Name → buttons)"),
                 (
                     "[x] / Del / Backspace",
-                    "Recent files: remove the highlighted path",
+                    "Recent files: remove the selected path",
                 ),
                 ("[ Clear ]", "Recent files: empty the whole list"),
             ],
@@ -79,11 +72,11 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
             "Edit",
             vec![
                 ("Enter", "Newline + smart indent"),
-                ("Tab", "Insert tab-size spaces, or indent a selection"),
+                ("Tab", "Insert spaces, or indent a selection"),
                 ("Shift+Tab", "Dedent line / selection"),
                 ("Ctrl+/", "Toggle comment"),
                 ("Backspace / Delete", "Delete char"),
-                ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+                ("Ctrl+Z / Ctrl+Y", "Undo / redo, a word at a time"),
                 ("Ctrl+X / Ctrl+C / Ctrl+V", "Cut / copy / paste"),
                 ("Ctrl+A", "Select all"),
                 ("Esc", "Clear selection"),
@@ -93,11 +86,9 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
             "Find & Replace",
             vec![
                 ("Ctrl+F", "Open Find/Replace bar"),
-                ("Tab", "Cycle focus: query -> replace -> commands"),
-                (
-                    "c / x / w",
-                    "Toggle case / regex / whole-word (in command mode)",
-                ),
+                ("Tab", "Cycle focus: query, replace, commands"),
+                ("c / x / w", "Toggle case / regex / whole-word"),
+                ("", "(in command mode)"),
                 ("n / N", "Next / previous match (in command mode)"),
                 ("r / Enter", "Replace current match"),
                 ("Ctrl+A", "Replace all (while Find is open)"),
@@ -154,7 +145,7 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                 ),
                 ("F7", "Spelling suggestions at the cursor"),
                 ("Enter", "Spelling: replace with the selected word"),
-                ("a / i", "Spelling: add the word / ignore until quit"),
+                ("a / i", "Spelling: add word / ignore until quit"),
                 ("Dictionary", "List of your added words"),
                 ("a / e", "Text box: add or edit"),
                 ("Del / [x]", "Remove the selected word"),
@@ -169,10 +160,12 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                 ("", "Replaces the left panel"),
                 ("x / [x]", "Hide the tree; the folder stays"),
                 ("r", "Reload the open folders"),
+                ("n / m / d", "Tree: new folder, move, delete"),
+                ("c", "Tree: copy the selected file"),
                 ("Left / Right", "Move the focused list to that side"),
                 ("x", "Close the focused list"),
                 ("[ / ]", "Narrow or widen the focused panel"),
-                ("Esc", "Leave the list open and return to the editor"),
+                ("Esc", "Return to the editor, list stays open"),
                 ("Alt+Left / Alt+Right", "Focus the open list on that side"),
             ],
         ),
@@ -180,28 +173,22 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
             "Configure & Themes",
             vec![
                 ("Settings menu", "Configure... / Themes... / Help"),
-                (
-                    "Auto-reload all",
-                    "Configure: reload every clean file without asking",
-                ),
-                ("Spellcheck", "Configure or Tools: underline misspellings"),
+                ("Auto-reload all", "Configure: reload every clean file"),
+                ("", "without asking"),
+                ("Check for Updates...", "Settings: look for a new version"),
+                ("Check for updates", "Configure: look at every start"),
+                ("Spellcheck", "Configure or Tools: mark misspellings"),
                 (
                     "Syntax highlighting",
-                    "Configure or Tools: color code, or plain text",
+                    "Configure or Tools: color or plain text",
                 ),
-                (
-                    "j / k, Up / Down",
-                    "Move selection in Configure / Themes list",
-                ),
+                ("j / k, Up / Down", "Move in the Configure / Themes list"),
                 ("Enter", "Toggle or step up / Apply theme"),
                 ("Left / Right", "Step tab size in Configure"),
                 ("e / n / d", "List: edit / new / delete custom"),
-                ("Tab", "Edit: Name → Roles → Palette → R/G/B → Hex"),
-                (
-                    "Arrows",
-                    "Navigate focused widget (roles, swatches, sliders)",
-                ),
-                ("s / Enter", "Save (s ignored while typing name or hex)"),
+                ("Tab", "Edit: next field, from Name to Hex"),
+                ("Arrows", "Move in the roles, swatches, or sliders"),
+                ("s / Enter", "Save (s types while in Name or Hex)"),
                 ("Esc", "Close list / cancel editor"),
             ],
         ),
@@ -217,6 +204,7 @@ fn shortcuts_rows() -> Vec<(&'static str, Vec<Row<'static>>)> {
                 ("Shift+wheel", "Scroll horizontally"),
                 ("Click / drag bars", "Vertical and horizontal bars"),
                 ("Drag panel edge", "Resize that panel"),
+                ("Right-click project tree", "New folder, copy, move, delete"),
                 ("Click buttons", "Click any [ button ] in popups"),
                 ("Click < / >", "Step tab size in Configure"),
                 (
@@ -252,6 +240,10 @@ fn idun_help_rows() -> &'static [Row<'static>] {
         ("Renumber Lines", "Tools on a .bas file. Step starts at 10"),
         ("Compile to PRG", "Tools on a .bas file. Step 10, asks REM"),
         ("--bas2prg", "Compile a .bas file, then exit"),
+        (
+            "n / c / m / d",
+            "Project tree: new folder, copy, move, delete",
+        ),
         ("Colors", "Settings. Recolor text and the UI"),
         ("F1-F8 and Alt", "Do not arrive"),
     ]
@@ -267,7 +259,7 @@ fn idun_help_text() -> String {
 }
 
 /// Width of the extension column, so a long list wraps inside the narrowest
-/// help body (58 columns: 2 indent, 17 for the name, 39 for the list).
+/// help body, after the indent and the name column.
 const LANGUAGE_EXT_COLS: usize = 38;
 
 /// One row per language from the detection tables, sorted by name. A list
@@ -322,7 +314,7 @@ pub fn help_rect(area: Rect, idun: bool) -> Rect {
     if idun {
         return area;
     }
-    let w = (area.width * 9 / 10).clamp(60, 96);
+    let w = (area.width * 9 / 10).clamp(76, 96);
     let h = (area.height * 9 / 10).min(34);
     let x = (area.width.saturating_sub(w)) / 2;
     let y = (area.height.saturating_sub(h)) / 2;
@@ -333,9 +325,9 @@ pub fn help_rect(area: Rect, idun: bool) -> Rect {
 /// Each entry: (label, tab, x_start, x_end). The tab strip sits at inner row y=1.
 pub fn help_tab_rects() -> &'static [(&'static str, HelpTab, u16, u16)] {
     &[
-        ("1 Shortcuts", HelpTab::Shortcuts, 1, 12),
-        ("2 Languages", HelpTab::Languages, 15, 26),
-        ("3 About", HelpTab::About, 29, 36),
+        ("1 Shortcuts", HelpTab::Shortcuts, 3, 14),
+        ("2 Languages", HelpTab::Languages, 17, 28),
+        ("3 About", HelpTab::About, 31, 38),
     ]
 }
 
@@ -423,6 +415,9 @@ pub fn clamp_help_scroll(scroll: u16, tab: HelpTab, popup: Rect, idun: bool) -> 
     (scroll as usize).min(max) as u16
 }
 
+/// Key column of the Shortcuts tab.
+const SHORTCUT_KEY_COLS: usize = 28;
+
 fn help_body_lines(tab: HelpTab, theme: &Theme) -> Vec<Line<'static>> {
     let accent = Style::default()
         .fg(Color::from(&theme.accent))
@@ -439,8 +434,8 @@ fn help_body_lines(tab: HelpTab, theme: &Theme) -> Vec<Line<'static>> {
                 lines.push(Line::from(Span::styled(category, accent)));
                 for (k, d) in rows {
                     let mut row = vec![Span::raw("  "), Span::styled(k, key_style)];
-                    let pad = 28usize.saturating_sub(k.chars().count());
-                    row.push(Span::raw(" ".repeat(pad + 2)));
+                    let pad = SHORTCUT_KEY_COLS.saturating_sub(k.chars().count());
+                    row.push(Span::raw(" ".repeat(pad)));
                     row.push(Span::styled(d, dim));
                     lines.push(Line::from(row));
                 }
@@ -472,7 +467,7 @@ fn help_body_lines(tab: HelpTab, theme: &Theme) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(version, dim)));
             lines.push(Line::from(""));
-            // Split so each line fits the narrowest help body (popup width 60 → inner 58).
+            // Split so each line fits a narrow help body.
             lines.push(Line::from(Span::styled(
                 "A fast keyboard-and-mouse text and code editor",
                 dim,
@@ -496,7 +491,7 @@ fn idun_help_lines(theme: &Theme) -> Vec<Line<'static>> {
     idun_help_rows()
         .iter()
         .map(|(key, desc)| {
-            let mut row = vec![Span::raw("  "), Span::styled(*key, key_style)];
+            let mut row = vec![Span::styled(*key, key_style)];
             let pad = 28usize.saturating_sub(key.chars().count());
             row.push(Span::raw(" ".repeat(pad + 2)));
             row.push(Span::styled(*desc, dim));
@@ -514,7 +509,7 @@ pub fn render(
     idun: bool,
 ) {
     let popup = help_rect(area, idun);
-    let inner = help_inner(popup);
+    let inner = popup_text(popup);
     let body = help_body_area(popup, idun);
     let scroll_y = clamp_help_scroll(scroll.0, tab, popup, idun);
     let bar = help_overflow_bar(tab, popup, scroll_y, idun);
@@ -558,12 +553,7 @@ pub fn render(
         f.render_widget(Paragraph::new(Line::from(tab_spans)), tab_area);
     }
 
-    let content_w = if bar.overflowing() {
-        body.width.saturating_sub(1)
-    } else {
-        body.width
-    };
-    let content = Rect::new(body.x, body.y, content_w, body.height);
+    let content = Rect::new(inner.x, body.y, inner.width, body.height);
     if content.height > 0 && content.width > 0 {
         let lines = if idun {
             idun_help_lines(theme)
@@ -689,32 +679,22 @@ mod tests {
         assert!(text.contains("for the Linux terminal."));
         assert!(text.contains("Tabs, syntax highlighting, themes, find and replace,"));
         assert!(text.contains("and full mouse support."));
-        for line in &lines {
-            let width: usize = line
-                .spans
-                .iter()
-                .map(|span| span.content.chars().count())
-                .sum();
-            assert!(
-                width <= 58,
-                "about line is {width} columns; min help body is 58"
-            );
+    }
+
+    #[test]
+    fn every_help_line_fits_an_80_column_terminal() {
+        let columns = popup_text(help_rect(typical_term(), false)).width as usize;
+        for tab in [HelpTab::Shortcuts, HelpTab::Languages, HelpTab::About] {
+            for line in help_body_lines(tab, &Theme::default()) {
+                assert!(line.width() <= columns, "{line}");
+            }
         }
     }
 
     #[test]
-    fn language_rows_fit_the_narrow_help_body() {
-        for (name, ext) in languages_rows() {
-            assert!(
-                name.chars().count() < 17,
-                "{name} leaves no gap in the 17-column name"
-            );
-            let pad = 17usize.saturating_sub(name.chars().count());
-            let width = 2 + name.chars().count() + pad + ext.chars().count();
-            assert!(
-                width <= 58,
-                "{name} / {ext} is {width} columns; min help body is 58"
-            );
+    fn language_names_leave_a_gap_before_the_extensions() {
+        for (name, _) in languages_rows() {
+            assert!(name.chars().count() < 17, "{name} fills the name column");
         }
     }
 
@@ -782,7 +762,7 @@ mod tests {
         assert!(help_overflow_bar(HelpTab::Shortcuts, popup, 0, true).overflowing());
         assert_eq!(
             clamp_help_scroll(u16::MAX, HelpTab::Shortcuts, popup, true),
-            3
+            4
         );
         for (key, desc) in idun_help_rows() {
             assert!(key.is_ascii() && desc.is_ascii(), "{key} / {desc}");
@@ -806,7 +786,7 @@ mod tests {
         assert!(text.contains("Tools: plain text, no color parse"), "{text}");
         assert!(
             text.contains("Syntax highlighting")
-                && text.contains("Configure or Tools: color code, or plain text"),
+                && text.contains("Configure or Tools: color or plain text"),
             "{text}"
         );
         assert!(!text.contains("Syntax highlighting ("), "{text}");
@@ -873,6 +853,9 @@ mod tests {
             ("", "Replaces the left panel"),
             ("x / [x]", "Hide the tree; the folder stays"),
             ("r", "Reload the open folders"),
+            ("n / m / d", "Tree: new folder, move, delete"),
+            ("c", "Tree: copy the selected file"),
+            ("Right-click project tree", "New folder, copy, move, delete"),
             ("Ctrl+H", "Hidden files: browse or project"),
         ] {
             let pad = 28usize.saturating_sub(key.chars().count());

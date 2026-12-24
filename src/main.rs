@@ -11,6 +11,7 @@ mod format;
 mod fs_access;
 mod highlight_cache;
 mod idun;
+mod project_files;
 mod project_tree;
 mod spellcheck;
 mod symbol_c_family;
@@ -20,6 +21,7 @@ mod syntax;
 mod theme;
 mod themes;
 mod ui;
+mod update;
 mod utils;
 mod wrap;
 
@@ -257,6 +259,10 @@ fn main() -> Result<()> {
         )?;
     }
     let mut app = App::with_config(&files, idun_on, config, config_notice);
+    app.can_update = update::is_installed_copy();
+    if app.can_update && app.config.check_updates {
+        app.update_job = Some(update::check());
+    }
     let res = if idun_on {
         // Stdout's own buffer is 1 KB and flushes when full, so a full frame
         // went out in pieces and the slow C64 terminal showed it half drawn.
@@ -321,6 +327,10 @@ const BLINK_INTERVAL: Duration = Duration::from_millis(533);
 const IDLE_POLL: Duration = Duration::from_secs(3600);
 /// A lone Esc (Commodore ←) is flushed after this, not after `IDLE_POLL`.
 const ESC_HOLD: Duration = Duration::from_millis(50);
+/// Quiet time on the keyboard before an update popup may open.
+const UPDATE_IDLE: Duration = Duration::from_secs(3);
+/// Max wait while an update check or install has something to show.
+const UPDATE_POLL: Duration = Duration::from_millis(200);
 /// Max wait between disk-stamp checks when any buffer has a path.
 const DISK_POLL: Duration = Duration::from_millis(500);
 
@@ -333,6 +343,8 @@ struct HoverVisual {
     browser_list_hover: Option<usize>,
     confirm_button_hover: Option<usize>,
     reload_button_hover: Option<usize>,
+    update_button_hover: Option<usize>,
+    project_item_hover: Option<(usize, Option<usize>)>,
     configure_row_hover: Option<usize>,
     configure_button_hover: Option<usize>,
     themes_list_hover: Option<usize>,
@@ -359,6 +371,11 @@ fn hover_visual(app: &App) -> HoverVisual {
         browser_list_hover: app.browser_list_hover,
         confirm_button_hover: app.confirm_button_hover,
         reload_button_hover: app.reload_button_hover,
+        project_item_hover: app
+            .project_item
+            .as_ref()
+            .map(|state| (state.selected, state.button_hover)),
+        update_button_hover: app.update_prompt.as_ref().and_then(|p| p.button_hover),
         configure_row_hover: app.configure_row_hover,
         configure_button_hover: app.configure_button_hover,
         themes_list_hover: app.themes_list_hover,
@@ -586,8 +603,8 @@ fn app_term_area(app: &App) -> ratatui::layout::Rect {
     ratatui::layout::Rect::new(0, 0, w, h)
 }
 
-fn idun_button_mark(x_start: u16, labels: &[&str], selected: usize, row_y: u16) -> (u16, u16) {
-    let ranges = crate::ui::button::ButtonRow::button_x_ranges(x_start, labels);
+fn idun_button_mark(popup: Rect, labels: &[&str], selected: usize, row_y: u16) -> (u16, u16) {
+    let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, labels, true);
     let idx = selected.min(ranges.len().saturating_sub(1));
     (ranges[idx].0.saturating_sub(1), row_y)
 }
@@ -610,7 +627,7 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                 let popup = popups::file_dialog::file_dialog_rect(area, true);
                 let labels = popups::file_dialog::button_labels(app.file_dialog_is_save);
                 idun_button_mark(
-                    popup.x + 1,
+                    popup,
                     &labels,
                     app.file_dialog_selected,
                     popups::file_dialog::file_dialog_button_row(popup),
@@ -620,18 +637,29 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                 let popup = popups::reload::reload_rect(area, &app.reload_message, true);
                 let labels = popups::reload::button_labels();
                 idun_button_mark(
-                    popup.x + 1,
+                    popup,
                     &labels,
                     app.reload_selected,
                     popups::reload::button_row_y(popup),
                 )
             }
+            PopupFocus::ProjectItem => idun_project_item_cursor(app.project_item.as_ref()?, area),
+            PopupFocus::Update => {
+                let prompt = app.update_prompt.as_ref()?;
+                let popup = popups::update::update_rect(area, true);
+                idun_button_mark(
+                    popup,
+                    prompt.button_labels(),
+                    prompt.selected,
+                    popups::update::button_row_y(popup),
+                )
+            }
             PopupFocus::Confirm => {
                 let msg = app.confirm_message.clone();
                 let popup = popups::confirm::confirm_rect(area, &msg, true);
-                let labels = ["[ Y ] Confirm", "[ N ] Cancel"];
+                let labels = popups::confirm::BUTTON_LABELS;
                 idun_button_mark(
-                    popup.x + 1,
+                    popup,
                     &labels,
                     app.confirm_selected,
                     popups::confirm::confirm_button_row(popup),
@@ -642,7 +670,7 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                 if app.browser_button_selected < popups::file_browser::FOCUS_LIST {
                     let labels = app.browser_footer_labels();
                     idun_button_mark(
-                        popup.x + 1,
+                        popup,
                         &labels,
                         app.browser_button_selected,
                         popups::file_browser::footer_button_row(popup),
@@ -663,7 +691,7 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                 if state.button < popups::project_folder::footer_labels(state.mode).len() {
                     let labels = popups::project_folder::footer_labels(state.mode);
                     idun_button_mark(
-                        popup.x + 1,
+                        popup,
                         labels,
                         state.button,
                         popups::file_browser::footer_button_row(popup),
@@ -687,7 +715,7 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                 let popup = popups::idun_colors::colors_rect(area);
                 if let Some(i) = app.idun_color_footer {
                     idun_button_mark(
-                        popup.x + 1,
+                        popup,
                         &popups::idun_colors::footer_labels(),
                         i,
                         popups::idun_colors::footer_y(popup),
@@ -707,7 +735,7 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                 if state.focus == popups::spelling::SpellingFocus::Buttons {
                     let labels = popups::spelling::footer_labels();
                     idun_button_mark(
-                        popup.x + 1,
+                        popup,
                         &labels,
                         state.button,
                         popups::spelling::footer_y(popup, state.suggestions.len()),
@@ -726,7 +754,7 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                     if editor.focus == popups::dictionary::EditorFocus::Buttons {
                         let labels = popups::dictionary::editor_labels();
                         idun_button_mark(
-                            editor_popup.x + 1,
+                            editor_popup,
                             &labels,
                             editor.button,
                             popups::dictionary::editor_button_y(editor_popup),
@@ -742,7 +770,7 @@ fn idun_focus_cursor(app: &App) -> Option<(u16, u16)> {
                 } else if state.focus == popups::dictionary::DictionaryFocus::Buttons {
                     let labels = popups::dictionary::footer_labels();
                     idun_button_mark(
-                        popup.x + 1,
+                        popup,
                         &labels,
                         state.button,
                         popups::dictionary::footer_y(popup),
@@ -803,6 +831,8 @@ fn compute_cursor_position(app: &App) -> Option<(u16, u16)> {
         || app.spelling.is_some()
         || app.dictionary.is_some()
         || app.basic_tool.is_some()
+        || app.update_prompt.is_some()
+        || app.project_item.is_some()
         || app.active_menu.is_some()
     {
         return None;
@@ -980,6 +1010,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
     let mut last_blink = Instant::now();
     let mut last_disk_check = Instant::now();
     let mut input = idun::Input::new();
+    let mut last_key: Option<Instant> = None;
     let mut last_term_size = crossterm::terminal::size().ok();
 
     'outer: loop {
@@ -1041,6 +1072,9 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
         // queued motion cannot starve the 533ms phase toggle. Only a cursor
         // byte change resets the blink timer; mouse-move does not.
         'wait: loop {
+            if app.poll_update(last_key.is_none_or(|at| at.elapsed() >= UPDATE_IDLE)) {
+                break 'wait;
+            }
             if any_modal_open(app) {
                 app.mouse_drag_active = false;
                 app.scrollbar_drag_active = false;
@@ -1066,6 +1100,9 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
             };
             if app.buffers.iter().any(|b| b.path.is_some()) {
                 poll_timeout = poll_timeout.min(DISK_POLL);
+            }
+            if app.update_job.is_some() || app.update_result.is_some() {
+                poll_timeout = poll_timeout.min(UPDATE_POLL);
             }
             let spell_remain = app.spell_settle_timeout(Instant::now());
             let spell_armed = spell_remain.is_some();
@@ -1224,6 +1261,7 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                     Event::Paste(text) => apply_bracketed_paste(app, &text),
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
                         app.format_status = None;
+                        last_key = Some(Instant::now());
                         if key.modifiers.contains(KeyModifiers::CONTROL) {
                             if app.popup_is_open() {
                                 match popup_ctrl_action(key.code, app) {
@@ -1337,6 +1375,14 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> Result<()> 
                                 }
                                 PopupFocus::Reload => {
                                     handle_reload_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::ProjectItem => {
+                                    handle_project_item_key(key.code, app);
+                                    true
+                                }
+                                PopupFocus::Update => {
+                                    handle_update_key(key.code, app);
                                     true
                                 }
                                 PopupFocus::ProjectFolder => {
@@ -1801,8 +1847,14 @@ fn paste_into_popup(app: &mut App, focus: PopupFocus, text: &str) {
                 state.paste(text);
             }
         }
+        PopupFocus::ProjectItem => {
+            if let Some(state) = app.project_item.as_mut() {
+                state.insert(text);
+            }
+        }
         PopupFocus::Confirm
         | PopupFocus::Reload
+        | PopupFocus::Update
         | PopupFocus::ProjectFolder
         | PopupFocus::Help
         | PopupFocus::Configure
@@ -1851,6 +1903,12 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
     app.browser_list_hover = None;
     app.confirm_button_hover = None;
     app.reload_button_hover = None;
+    if let Some(prompt) = app.update_prompt.as_mut() {
+        prompt.button_hover = None;
+    }
+    if let Some(state) = app.project_item.as_mut() {
+        state.button_hover = None;
+    }
     app.configure_row_hover = None;
     app.configure_button_hover = None;
     app.themes_list_hover = None;
@@ -1908,7 +1966,8 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
 
             if y as usize == btn_y {
                 let labels = popups::file_dialog::button_labels(app.file_dialog_is_save);
-                let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
+                let ranges =
+                    crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
                 let hit = ranges.iter().position(|(s, e)| x >= *s && x < *e);
                 // `file_dialog_button_hover` is the transient hit-test used by the
                 // click handler to know a button was actually clicked.
@@ -1935,7 +1994,8 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
                 x as usize >= popup.x as usize && (x as usize) < (popup.x + popup.width) as usize;
             if y as usize == btn_y {
                 let labels = app.browser_footer_labels();
-                let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
+                let ranges =
+                    crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
                 let hit = ranges.iter().position(|(s, e)| x >= *s && x < *e);
                 // Transient hit-test used by the click handler.
                 app.browser_button_hover = hit;
@@ -1986,11 +2046,38 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
             let btn_y = popups::reload::button_row_y(popup) as usize;
             if y as usize == btn_y {
                 let labels = popups::reload::button_labels();
-                let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
+                let ranges =
+                    crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
                 let hit = hit_button_row(x, &ranges);
                 app.reload_button_hover = hit;
                 if let Some(idx) = hit {
                     app.reload_selected = idx;
+                }
+            }
+        }
+        Some(PopupFocus::ProjectItem) => {
+            if let Some(state) = app.project_item.as_mut() {
+                let popup = popups::project_item::popup_rect(term_area, state, app.idun);
+                if let Some(op) = state.op {
+                    state.button_hover = popups::project_item::button_at(popup, op, x, y, app.idun);
+                } else if popup.contains((x, y).into()) {
+                    if let Some(row) = popups::project_item::menu_row_at(popup, state, y) {
+                        state.selected = row;
+                    }
+                }
+            }
+        }
+        Some(PopupFocus::Update) => {
+            let popup = popups::update::update_rect(term_area, app.idun);
+            if let Some(prompt) = app.update_prompt.as_mut() {
+                if y == popups::update::button_row_y(popup) {
+                    let ranges = crate::ui::button::ButtonRow::button_x_ranges(
+                        popup,
+                        prompt.button_labels(),
+                        app.idun,
+                    );
+                    prompt.button_hover = hit_button_row(x, &ranges);
+                    prompt.selected = prompt.button_hover.unwrap_or(prompt.selected);
                 }
             }
         }
@@ -2000,15 +2087,11 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
             let btn_y = popups::confirm::confirm_button_row(popup) as usize;
 
             if y as usize == btn_y {
-                let btn_x_start = popup.x + 2;
-                let confirm_len = "[ Y ] Confirm".chars().count() as u16;
-
-                if x >= btn_x_start && x < btn_x_start + confirm_len {
-                    app.confirm_button_hover = Some(0);
-                } else if x >= btn_x_start + confirm_len + 3
-                    && x < btn_x_start + confirm_len + 3 + 12
-                {
-                    app.confirm_button_hover = Some(1);
+                let labels = popups::confirm::BUTTON_LABELS;
+                let ranges =
+                    crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
+                if let Some(idx) = hit_button_row(x, &ranges) {
+                    app.confirm_button_hover = Some(idx);
                 }
             }
         }
@@ -2031,7 +2114,8 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
                 let fy = popups::configure::footer_row_y(popup);
                 if y == fy {
                     let labels = popups::configure::footer_labels();
-                    let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x, &labels);
+                    let ranges =
+                        crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
                     app.configure_button_hover = hit_button_row(x, &ranges);
                 }
             }
@@ -2043,13 +2127,9 @@ fn update_hover_states(x: u16, y: u16, app: &mut App) {
         Some(PopupFocus::BasicTool) => {
             if let Some(kind) = app.basic_tool.as_ref().map(|state| state.kind) {
                 let popup = popups::basic_tool::basic_tool_rect(term_area, kind, app.idun);
-                let button_y = popups::basic_tool::button_row_y(popup, kind);
-                if y == button_y {
-                    let local = x.saturating_sub(popup.x) as usize;
-                    let ranges = popups::basic_tool::basic_tool_button_ranges(popup.width);
-                    app.basic_tool_button_hover = ranges
-                        .iter()
-                        .position(|(start, end)| local >= *start && local < *end);
+                if y == popups::basic_tool::button_row_y(popup, kind) {
+                    app.basic_tool_button_hover =
+                        popups::basic_tool::button_at(popup, kind, x, y, app.idun);
                 }
             }
         }
@@ -2229,6 +2309,67 @@ fn handle_reload_click(x: usize, y: usize, app: &mut App) {
     }
 }
 
+fn handle_update_click(x: usize, y: usize, app: &mut App) {
+    let popup = popups::update::update_rect(term_area(), app.idun);
+    if !popup.contains((x as u16, y as u16).into()) {
+        app.update_prompt = None;
+        return;
+    }
+    if let Some(button) = app.update_prompt.as_ref().and_then(|p| p.button_hover) {
+        app.update_prompt_choose(button);
+    }
+}
+
+fn project_browser_right_click(x: u16, y: u16, app: &mut App) {
+    use crate::ui::side_panel::{hit_test, panel_geom, PanelHit, PanelKind, Side};
+    for (side, rect) in [
+        (Side::Left, app.left_panel_area.get()),
+        (Side::Right, app.right_panel_area.get()),
+    ] {
+        if app.kind_on(side) != Some(PanelKind::Project) {
+            continue;
+        }
+        let index = match hit_test(panel_geom(rect, side, app.idun), x, y) {
+            PanelHit::Row(row) => Some(app.project_nav.scroll + row),
+            PanelHit::Header => None,
+            _ => continue,
+        };
+        app.close_menu();
+        app.open_project_menu(index);
+    }
+}
+
+fn handle_project_item_click(x: usize, y: usize, app: &mut App) {
+    use crate::ui::text_field::{caret_in_field, contains_field};
+    let (x, y) = (x as u16, y as u16);
+    let idun = app.idun;
+    let Some(state) = app.project_item.as_mut() else {
+        return;
+    };
+    let popup = popups::project_item::popup_rect(term_area(), state, idun);
+    if !popup.contains((x, y).into()) {
+        app.project_item = None;
+        return;
+    }
+    let Some(op) = state.op else {
+        if let Some(row) = popups::project_item::menu_row_at(popup, state, y) {
+            app.choose_project_op(row);
+        }
+        return;
+    };
+    let field = popups::project_item::text_field(popup, op);
+    if contains_field(field, x, y) {
+        state.selected = popups::project_item::FOCUS_FIELD;
+        state.caret = caret_in_field(&state.text, state.caret, field, x);
+        return;
+    }
+    match popups::project_item::button_at(popup, op, x, y, idun) {
+        Some(0) => app.submit_project_item(),
+        Some(_) => app.project_item = None,
+        None => {}
+    }
+}
+
 fn handle_confirm_click(x: usize, y: usize, app: &mut App) {
     let (tw, th) = crossterm::terminal::size().unwrap_or((80, 24));
     let term_area = Rect::new(0, 0, tw, th);
@@ -2301,7 +2442,7 @@ fn handle_file_browser_click(x: usize, y: usize, app: &mut App) {
                         .filter(|&i| i < app.browser_entries.len())
                 {
                     if app.browser_mode == popups::file_browser::BrowserMode::Recent
-                        && popups::file_browser::recent_row_click_is_clear(x, popup, overflowing)
+                        && popups::file_browser::recent_row_click_is_clear(x, popup)
                     {
                         app.remove_recent_at(idx);
                     } else {
@@ -2370,7 +2511,7 @@ fn handle_configure_click(x: usize, y: usize, app: &mut App) {
         let fy = popups::configure::footer_row_y(popup);
         if y as u16 == fy {
             let labels = popups::configure::footer_labels();
-            let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x, &labels);
+            let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
             if let Some(idx) = hit_button_row(x as u16, &ranges) {
                 if idx == 0 {
                     app.configure_toggle(app.configure_selected);
@@ -2481,6 +2622,8 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
                     match focus {
                         PopupFocus::Confirm => handle_confirm_click(x, y, app),
                         PopupFocus::Reload => handle_reload_click(x, y, app),
+                        PopupFocus::Update => handle_update_click(x, y, app),
+                        PopupFocus::ProjectItem => handle_project_item_click(x, y, app),
                         PopupFocus::ProjectFolder => {
                             app.project_picker_click(x, y, term_area());
                         }
@@ -2702,6 +2845,11 @@ fn handle_mouse(mouse: MouseEvent, app: &mut App) {
                         app.close_tab(i);
                     }
                 }
+            }
+        }
+        MouseEventKind::Down(MouseButton::Right) => {
+            if !app.popup_is_open() {
+                project_browser_right_click(x, y, app);
             }
         }
         MouseEventKind::Up(MouseButton::Left) => {
@@ -3039,14 +3187,9 @@ fn themes_popup_handle_hover(app: &mut App, pos: (usize, usize), term: (u16, u16
         return;
     }
 
-    // Footer button hover. List keeps its historical saturating_sub offset;
-    // Edit hits `footer_row_y` exactly (Configure style).
-    let on_footer = match app.themes_mode {
-        ThemesMode::List => y as u16 == footer_y.saturating_sub(1),
-        ThemesMode::Edit => y as u16 == footer_y,
-    };
-    if on_footer {
-        let ranges = popups::themes::themes_button_x_ranges(popup.x + 1, &footer_labels);
+    // Footer button hover.
+    if y as u16 == footer_y {
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, &footer_labels, false);
         app.themes_button_hover = hit_button_row(x as u16, &ranges);
     } else {
         app.themes_button_hover = None;
@@ -3099,13 +3242,9 @@ fn themes_popup_handle_click(app: &mut App, pos: (usize, usize), skip_editor: &m
     }
     *skip_editor = true;
 
-    // Footer button click. List keeps saturating_sub; Edit hits footer_row_y.
-    let on_footer = match app.themes_mode {
-        ThemesMode::List => y as u16 == footer_y.saturating_sub(1),
-        ThemesMode::Edit => y as u16 == footer_y,
-    };
-    if on_footer {
-        let ranges = popups::themes::themes_button_x_ranges(popup.x + 1, &footer_labels);
+    // Footer button click.
+    if y as u16 == footer_y {
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, &footer_labels, false);
         if let Some(idx) = hit_button_row(x as u16, &ranges) {
             match app.themes_mode {
                 ThemesMode::List => match idx {
@@ -3283,6 +3422,83 @@ fn handle_reload_key(code: KeyCode, app: &mut App) {
     }
 }
 
+fn handle_update_key(code: KeyCode, app: &mut App) {
+    let Some(prompt) = app.update_prompt.as_mut() else {
+        return;
+    };
+    let count = prompt.button_labels().len();
+    match code {
+        KeyCode::Left | KeyCode::Up | KeyCode::BackTab => {
+            prompt.selected = (prompt.selected + count - 1) % count;
+        }
+        KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
+            prompt.selected = (prompt.selected + 1) % count;
+        }
+        KeyCode::Enter => {
+            let button = prompt.selected;
+            app.update_prompt_choose(button);
+        }
+        KeyCode::Esc => app.update_prompt = None,
+        _ => {}
+    }
+}
+
+fn idun_project_item_cursor(
+    state: &popups::project_item::ProjectItemState,
+    area: Rect,
+) -> (u16, u16) {
+    use crate::ui::popups::project_item::{button_labels, button_row_y, popup_rect, text_field};
+    let popup = popup_rect(area, state, true);
+    let Some(op) = state.op else {
+        return (popup.x + 1, popup.y + 2 + state.selected as u16);
+    };
+    match state.selected.checked_sub(1) {
+        Some(button) => idun_button_mark(popup, &button_labels(op), button, button_row_y(popup)),
+        None => {
+            let field = text_field(popup, op);
+            let col = crate::ui::text_field::caret_column(&state.text, state.caret, field.width);
+            (field.x + col, field.y)
+        }
+    }
+}
+
+fn handle_project_item_key(code: KeyCode, app: &mut App) {
+    use crate::ui::popups::project_item::FOCUS_FIELD;
+    let Some(state) = app.project_item.as_mut() else {
+        return;
+    };
+    if state.op.is_none() {
+        match code {
+            KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => state.step(-1),
+            KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => state.step(1),
+            KeyCode::Enter => {
+                let row = state.selected;
+                app.choose_project_op(row);
+            }
+            KeyCode::Esc => app.project_item = None,
+            _ => {}
+        }
+        return;
+    }
+    let on_field = state.selected == FOCUS_FIELD;
+    match code {
+        KeyCode::Esc => app.project_item = None,
+        KeyCode::Enter if state.selected == 2 => app.project_item = None,
+        KeyCode::Enter => app.submit_project_item(),
+        KeyCode::Tab | KeyCode::Down => state.step(1),
+        KeyCode::BackTab | KeyCode::Up => state.step(-1),
+        KeyCode::Left if on_field => state.move_caret(-1),
+        KeyCode::Right if on_field => state.move_caret(1),
+        KeyCode::Left | KeyCode::Right => state.selected = 3 - state.selected,
+        KeyCode::Home if on_field => state.caret = 0,
+        KeyCode::End if on_field => state.caret = state.text.chars().count(),
+        KeyCode::Backspace if on_field => state.backspace(),
+        KeyCode::Delete if on_field => state.delete_forward(),
+        KeyCode::Char(ch) if on_field => state.insert(ch.encode_utf8(&mut [0; 4])),
+        _ => {}
+    }
+}
+
 fn active_is_basic(app: &App) -> bool {
     app.active_buffer().language == crate::buffer::Language::Basic
 }
@@ -3292,31 +3508,26 @@ fn idun_basic_tool_cursor(app: &App, area: ratatui::layout::Rect) -> (u16, u16) 
     let state = app.basic_tool.as_ref().expect("basic tool open");
     let popup = popups::basic_tool::basic_tool_rect(area, state.kind, true);
     match state.focus {
-        BasicToolFocus::Primary | BasicToolFocus::Cancel => {
-            let ranges = popups::basic_tool::basic_tool_button_ranges(popup.width);
-            let idx = if state.focus == BasicToolFocus::Primary {
-                0
-            } else {
-                1
-            };
-            let x = popup
-                .x
-                .saturating_add(ranges[idx].0 as u16)
-                .saturating_sub(1);
-            (x, popups::basic_tool::button_row_y(popup, state.kind))
-        }
+        BasicToolFocus::Primary | BasicToolFocus::Cancel => idun_button_mark(
+            popup,
+            &popups::basic_tool::button_labels(state.kind),
+            usize::from(state.focus == BasicToolFocus::Cancel),
+            popups::basic_tool::button_row_y(popup, state.kind),
+        ),
         BasicToolFocus::Strip => (
             popups::basic_tool::strip_mark_x(popup, state.strip_rem),
             popups::basic_tool::strip_row_y(popup),
         ),
         BasicToolFocus::File => {
             let field = popups::basic_tool::file_field(popup);
-            let col = popups::basic_tool::caret_column(&state.file, state.file_caret, field.width);
+            let col =
+                crate::ui::text_field::caret_column(&state.file, state.file_caret, field.width);
             (field.x.saturating_add(col), field.y)
         }
         BasicToolFocus::Step => {
             let field = popups::basic_tool::step_field(popup, state.kind);
-            let col = popups::basic_tool::caret_column(&state.step, state.step_caret, field.width);
+            let col =
+                crate::ui::text_field::caret_column(&state.step, state.step_caret, field.width);
             (field.x.saturating_add(col), field.y)
         }
     }
@@ -3456,20 +3667,19 @@ fn handle_basic_tool_click(x: usize, y: usize, app: &mut App) {
         app.close_basic_tool();
         return;
     }
-    let ranges = popups::basic_tool::basic_tool_button_ranges(popup.width);
-    let local = x.saturating_sub(popup.x) as usize;
-    if y == popups::basic_tool::button_row_y(popup, kind) {
-        if (ranges[0].0..ranges[0].1).contains(&local) {
+    match popups::basic_tool::button_at(popup, kind, x, y, app.idun) {
+        Some(0) => {
             if let Some(state) = app.basic_tool.as_mut() {
                 state.focus = BasicToolFocus::Primary;
             }
             app.basic_tool_submit();
             return;
         }
-        if (ranges[1].0..ranges[1].1).contains(&local) {
+        Some(_) => {
             app.close_basic_tool();
             return;
         }
+        None => {}
     }
     let hit = app
         .basic_tool
@@ -4366,6 +4576,8 @@ fn any_modal_open(app: &App) -> bool {
         || app.spelling.is_some()
         || app.dictionary.is_some()
         || app.basic_tool.is_some()
+        || app.update_prompt.is_some()
+        || app.project_item.is_some()
         || app.active_menu.is_some()
         || app.find_state.is_some()
         || app.goto_state.is_some()
@@ -4480,6 +4692,7 @@ fn handle_menu_action(app: &mut App) {
         "Configure" => app.open_configure(),
         "Colors" => app.open_idun_colors(),
         "Themes" => app.open_themes(),
+        "Check for Updates" => app.check_for_updates(),
         "Help" => app.open_help(),
         _ => {}
     }
@@ -4583,10 +4796,17 @@ fn handle_panel_key(key: &crossterm::event::KeyEvent, app: &mut App) -> bool {
             app.move_panel(side, Side::Right);
             true
         }
-        KeyCode::Char('r')
+        KeyCode::Char('r' | 'n' | 'c' | 'm' | 'd') | KeyCode::Delete
             if app.kind_on(side) == Some(crate::ui::side_panel::PanelKind::Project) =>
         {
-            app.reload_project_tree();
+            use crate::ui::popups::project_item::ProjectOp;
+            match key.code {
+                KeyCode::Char('r') => app.reload_project_tree(),
+                KeyCode::Char('n') => app.start_project_op(ProjectOp::NewFolder),
+                KeyCode::Char('c') => app.start_project_op(ProjectOp::Copy),
+                KeyCode::Char('m') => app.start_project_op(ProjectOp::Move),
+                _ => app.start_project_op(ProjectOp::Delete),
+            }
             true
         }
         KeyCode::Char(_)
@@ -4923,6 +5143,14 @@ fn ui(f: &mut Frame, app: &mut App) {
             app.idun,
             active_is_basic(app),
         );
+    }
+
+    if let Some(state) = &app.project_item {
+        popups::project_item::render(f, area, app.current_theme(), state, app.idun);
+    }
+
+    if let Some(prompt) = &app.update_prompt {
+        popups::update::render(f, area, app.current_theme(), prompt, app.idun);
     }
 
     if app.show_reload {
@@ -5475,8 +5703,8 @@ mod popup_focus_key_tests {
         app.open_help();
         app.help_content_scroll.0 = 40;
         let popup = popups::help::help_rect(term_area(), app.idun);
-        // "2 Languages" is popup-local x 15..26 on the tab row (popup.y + 1).
-        handle_help_click((popup.x + 16) as usize, (popup.y + 1) as usize, &mut app);
+        // "2 Languages" is popup-local x 17..28 on the tab row (popup.y + 1).
+        handle_help_click((popup.x + 18) as usize, (popup.y + 1) as usize, &mut app);
         assert_eq!(app.help_tab, popups::help::HelpTab::Languages);
         assert_eq!(app.help_content_scroll.0, 0);
     }
@@ -5624,14 +5852,7 @@ mod popup_focus_key_tests {
         app.refresh_recent();
 
         let popup = popups::file_browser::file_browser_rect(term_area(), app.idun);
-        let overflowing = popups::file_browser::list_overflow_bar(
-            app.browser_entries.len(),
-            app.browser_selected,
-            popup,
-            false,
-        )
-        .overflowing();
-        let (x0, _) = popups::file_browser::recent_clear_x_range(popup, overflowing);
+        let (x0, _) = popups::file_browser::recent_clear_x_range(popup);
         let (list_y, _) = popups::file_browser::list_area(popup, false);
         handle_file_browser_click(x0 as usize, list_y, &mut app);
         assert_eq!(
@@ -5949,7 +6170,7 @@ mod popup_mouse_focus_tests {
         let term_area = Rect::new(0, 0, tw, th);
         let popup = popups::reload::reload_rect(term_area, &app.reload_message, app.idun);
         let labels = popups::reload::button_labels();
-        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
         let (x0, _) = ranges[0];
         let y = popups::reload::button_row_y(popup);
         update_hover_states(x0, y, &mut app);
@@ -5969,7 +6190,7 @@ mod popup_mouse_focus_tests {
         let popup = popups::file_browser::file_browser_rect(area, app.idun);
         let labels =
             popups::project_folder::footer_labels(popups::project_folder::PickerMode::Recent);
-        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, labels);
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, labels, app.idun);
         let y = popups::file_browser::footer_button_row(popup);
         let (x_cancel, _) = ranges[2];
         update_hover_states(x_cancel, y, &mut app);
@@ -6130,6 +6351,217 @@ mod popup_mouse_focus_tests {
         handle_menu_action(&mut app);
         assert!(app.dictionary.is_some());
         assert_eq!(app.popup_focus(), Some(PopupFocus::Dictionary));
+    }
+
+    /// A project holding `src/main.rs` and `notes.txt`, drawn once at 80×24 so
+    /// the panel has its place on screen.
+    fn drawn_project(name: &str) -> (App, std::path::PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("rust-edit-panel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "main").unwrap();
+        std::fs::write(root.join("notes.txt"), "notes").unwrap();
+        let mut app = App::with_config(&[], false, Default::default(), None);
+        app.open_project_at(&root).unwrap();
+        draw_app(&mut app);
+        (app, std::fs::canonicalize(root).unwrap())
+    }
+
+    fn draw_app(app: &mut App) {
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        Terminal::new(backend)
+            .unwrap()
+            .draw(|f| ui(f, app))
+            .unwrap();
+    }
+
+    fn panel_key(code: KeyCode, app: &mut App) {
+        handle_panel_key(
+            &crossterm::event::KeyEvent::new(code, KeyModifiers::NONE),
+            app,
+        );
+    }
+
+    fn submit_path(path: &str, app: &mut App) {
+        let form = app.project_item.as_mut().unwrap();
+        form.text.clear();
+        form.caret = 0;
+        form.insert(path);
+        handle_project_item_key(KeyCode::Enter, app);
+    }
+
+    fn selected_name(app: &App) -> String {
+        app.project_flat_rows()[app.project_nav.selected]
+            .name
+            .clone()
+    }
+
+    #[test]
+    fn project_browser_keys_create_copy_and_move() {
+        let (mut app, root) = drawn_project("keys");
+        assert_eq!(selected_name(&app), "src");
+
+        panel_key(KeyCode::Char('n'), &mut app);
+        assert_eq!(app.project_item.as_ref().unwrap().text, "src/");
+        for ch in "ui".chars() {
+            handle_project_item_key(KeyCode::Char(ch), &mut app);
+        }
+        handle_project_item_key(KeyCode::Enter, &mut app);
+        assert!(app.project_item.is_none());
+        assert!(root.join("src/ui").is_dir());
+        assert_eq!(selected_name(&app), "ui");
+
+        panel_key(KeyCode::Char('c'), &mut app);
+        assert!(app.project_item.is_none(), "a folder cannot be copied");
+
+        app.project_nav.selected = app.project_flat_rows().len() - 1;
+        assert_eq!(selected_name(&app), "notes.txt");
+        panel_key(KeyCode::Char('c'), &mut app);
+        handle_project_item_key(KeyCode::Enter, &mut app);
+        let form = app.project_item.as_ref().expect("the name is taken");
+        assert!(form.notice.contains("already taken"));
+        submit_path("src/ui", &mut app);
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/ui/notes.txt")).unwrap(),
+            "notes"
+        );
+        assert!(root.join("notes.txt").exists());
+        assert_eq!(app.project_flat_rows()[app.project_nav.selected].depth, 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_open_file_follows_a_move_of_its_folder() {
+        let (mut app, root) = drawn_project("follow");
+        app.open_file_in_tab(&root.join("src/main.rs")).unwrap();
+        app.active_buffer_mut().insert("// ");
+        app.panel_focus = Some(crate::ui::side_panel::Side::Left);
+        panel_key(KeyCode::Char('m'), &mut app);
+        submit_path("lib", &mut app);
+        assert!(!root.join("src").exists());
+        let buffer = app.active_buffer();
+        assert_eq!(buffer.path, Some(root.join("lib/main.rs")));
+        assert!(buffer.is_modified);
+
+        panel_key(KeyCode::Char('m'), &mut app);
+        submit_path("notes.txt/x", &mut app);
+        assert!(app.project_item.is_some());
+        handle_project_item_key(KeyCode::Esc, &mut app);
+
+        app.activate_project_index(0);
+        app.project_nav.selected = 1;
+        panel_key(KeyCode::Char('m'), &mut app);
+        submit_path("lib/app.py", &mut app);
+        let buffer = app.active_buffer();
+        assert_eq!(buffer.path, Some(root.join("lib/app.py")));
+        assert_eq!(buffer.language, crate::buffer::Language::Python);
+        assert!(!app.check_external_changes());
+        app.save_current().unwrap();
+        assert!(!root.join("lib/main.rs").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_open_file_follows_a_renamed_link() {
+        let (mut app, root) = drawn_project("link");
+        std::os::unix::fs::symlink(root.join("src"), root.join("link")).unwrap();
+        app.reload_project_tree();
+        app.open_file_in_tab(&root.join("link/main.rs")).unwrap();
+        app.panel_focus = Some(crate::ui::side_panel::Side::Left);
+        app.project_nav.selected = 0;
+        assert_eq!(selected_name(&app), "link");
+        panel_key(KeyCode::Char('m'), &mut app);
+        submit_path("link2", &mut app);
+        assert_eq!(app.active_buffer().path, Some(root.join("link2/main.rs")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deleting_from_the_project_browser_asks_and_starts_on_cancel() {
+        let (mut app, root) = drawn_project("delete");
+        panel_key(KeyCode::Char('d'), &mut app);
+        assert!(app.confirm_message.contains("everything inside it"));
+        handle_confirm_key(KeyCode::Enter, &mut app);
+        assert!(root.join("src/main.rs").exists());
+
+        panel_key(KeyCode::Delete, &mut app);
+        handle_confirm_key(KeyCode::Char('y'), &mut app);
+        assert!(!root.join("src").exists());
+        assert!(root.join("notes.txt").exists());
+        assert_eq!(selected_name(&app), "notes.txt");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_right_click_reaches_every_project_action() {
+        let (mut app, root) = drawn_project("mouse");
+        let right_down = |x, y| MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        };
+        let area = app.left_panel_area.get();
+        let list =
+            crate::ui::side_panel::panel_geom(area, crate::ui::side_panel::Side::Left, false).list;
+
+        handle_mouse(right_down(list.x + 3, list.y + 1), &mut app);
+        let menu = app.project_item.as_ref().unwrap();
+        assert_eq!(menu.item.as_ref().unwrap().name, "notes.txt");
+        let popup = popups::project_item::popup_rect(term_area(), menu, false);
+        handle_mouse(left_down(popup.x + 4, popup.y + 4), &mut app);
+        let form = app.project_item.as_ref().unwrap();
+        assert_eq!(form.op, Some(popups::project_item::ProjectOp::Move));
+        let popup = popups::project_item::popup_rect(term_area(), form, false);
+        let labels = popups::project_item::button_labels(form.op.unwrap());
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, false);
+        app.project_item.as_mut().unwrap().insert(".old");
+        let y = popups::project_item::button_row_y(popup);
+        handle_mouse(left_down(ranges[0].0 + 1, y), &mut app);
+        assert!(root.join("notes.txt.old").exists());
+
+        // Below the last row there is no item, only the project folder.
+        handle_mouse(right_down(list.x + 3, list.y + 9), &mut app);
+        let menu = app.project_item.as_ref().unwrap();
+        assert!(menu.item.is_none());
+        handle_project_item_key(KeyCode::Enter, &mut app);
+        submit_path("docs", &mut app);
+        assert!(root.join("docs").is_dir());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn update_prompt_answers_to_keys_and_clicks() {
+        let open = || {
+            let mut app = App::with_config(&[], false, Default::default(), None);
+            app.update_prompt = Some(popups::update::UpdatePrompt::new(update::Release {
+                version: "9.0.0".into(),
+                bundle: String::new(),
+            }));
+            app
+        };
+        let mut app = open();
+        handle_update_key(KeyCode::BackTab, &mut app);
+        handle_update_key(KeyCode::Enter, &mut app);
+        assert!(app.update_prompt.is_none());
+        assert_eq!(app.config.skipped_version, "9.0.0");
+
+        let mut app = open();
+        handle_update_key(KeyCode::Esc, &mut app);
+        assert!(app.update_prompt.is_none());
+        assert_eq!(app.config.skipped_version, "");
+
+        let mut app = open();
+        let popup = popups::update::update_rect(term_area(), false);
+        let labels = app.update_prompt.as_ref().unwrap().button_labels();
+        let later = crate::ui::button::ButtonRow::button_x_ranges(popup, labels, false)[1];
+        let y = popups::update::button_row_y(popup);
+        handle_mouse(left_down(popup.x + 1, y), &mut app);
+        assert!(app.update_prompt.is_some());
+        handle_mouse(left_down(later.0, y), &mut app);
+        assert!(app.update_prompt.is_none());
+        assert_eq!(app.config.skipped_version, "");
     }
 
     #[test]
@@ -7764,7 +8196,7 @@ mod idun_app_tests {
         app.buffers[0].rope = ropey::Rope::from_str(&"line\n".repeat(40));
         app.show_help = true;
         assert!(idun_ctrl(&mut app, KeyCode::Char('d')));
-        assert_eq!(app.help_content_scroll.0, 3);
+        assert_eq!(app.help_content_scroll.0, 4);
         assert_eq!(app.active_buffer().cursor, 0);
         app.show_help = false;
         app.help_content_scroll = (0, 0);
@@ -7940,7 +8372,7 @@ mod idun_app_tests {
         let term_area = ratatui::layout::Rect::new(0, 0, 80, 24);
         let popup = crate::ui::popups::file_dialog::file_dialog_rect(term_area, true);
         let labels = crate::ui::popups::file_dialog::button_labels(false);
-        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
         assert_eq!(x, ranges[0].0 - 1);
         assert_eq!(
             y,
@@ -7959,7 +8391,7 @@ mod idun_app_tests {
         let term_area = ratatui::layout::Rect::new(0, 0, 80, 24);
         let popup = crate::ui::popups::file_dialog::file_dialog_rect(term_area, true);
         let labels = crate::ui::popups::file_dialog::button_labels(false);
-        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup.x + 1, &labels);
+        let ranges = crate::ui::button::ButtonRow::button_x_ranges(popup, &labels, app.idun);
         assert_eq!(x, ranges[1].0 - 1);
         assert_eq!(
             y,
@@ -8135,5 +8567,201 @@ mod bracketed_paste_tests {
             .unwrap_or_default();
         assert_eq!(name, "Night");
         assert_eq!(app.active_buffer().text(), "keep");
+    }
+}
+
+#[cfg(test)]
+mod popup_spacing_tests {
+    use super::*;
+    use crate::ui::popups::basic_tool::BasicToolKind;
+    use crate::ui::popups::help::HelpTab;
+    use crate::ui::popups::project_item::{ProjectItemState, ProjectOp};
+    use ratatui::backend::TestBackend;
+    use std::path::PathBuf;
+
+    /// Every popup in the app, opened with text long enough to reach the edges.
+    fn popups(idun: bool) -> Vec<(&'static str, App)> {
+        let entries = || {
+            (0..40)
+                .map(|i| crate::ui::popups::file_browser::BrowserEntry {
+                    name: format!("{}{i}.txt", "long-name-".repeat(9)),
+                    is_dir: i < 2,
+                    path: PathBuf::from(format!("/home/user/some/folder/file{i}.txt")),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut out: Vec<(&'static str, App)> = Vec::new();
+        let mut add = |name: &'static str, open: &dyn Fn(&mut App)| {
+            let mut app = App::new(&[], idun);
+            open(&mut app);
+            assert!(app.popup_is_open(), "{name} did not open");
+            out.push((name, app));
+        };
+        add("confirm", &|app| {
+            app.show_confirm_dialog("Quit with unsaved changes?", "quit")
+        });
+        add("confirm long", &|app| {
+            app.show_confirm_dialog(
+                "Replace the file /home/user/projects/notes/a-long-file-name.txt?",
+                "x",
+            )
+        });
+        add("reload", &|app| {
+            app.reload_message = "notes.txt changed on disk. Reload it and lose your edits?".into();
+            app.show_reload = true;
+        });
+        for op in [None, Some(ProjectOp::Copy), Some(ProjectOp::NewFolder)] {
+            add("project item", &|app| {
+                let item = crate::project_tree::FlatRow {
+                    name: "long-name-".repeat(9),
+                    path: PathBuf::from("/home/user/some/folder"),
+                    is_dir: false,
+                    depth: 0,
+                    expanded: false,
+                };
+                let mut state = ProjectItemState::menu(Some(item));
+                state.op = op;
+                state.text = "/home/user/folder/".repeat(12);
+                state.notice = "Permission denied. ".repeat(9);
+                app.project_item = Some(state);
+            });
+        }
+        for installing in [false, true] {
+            add("update", &|app| {
+                app.update_prompt = Some(popups::update::UpdatePrompt {
+                    installing,
+                    ..popups::update::UpdatePrompt::new(update::Release {
+                        version: "0.10.12".into(),
+                        bundle: String::new(),
+                    })
+                });
+            });
+        }
+        if !idun {
+            add("word count", &|app| app.compute_and_show_word_count());
+        }
+        add("info", &|app| {
+            app.show_info_popup(
+                "Format",
+                format!("rustfmt failed: {}", "error text ".repeat(20)),
+            )
+        });
+        add("configure", &|app| app.open_configure());
+        add("open", &|app| app.show_file_dialog(false));
+        add("save as", &|app| {
+            app.show_file_dialog(true);
+            app.file_path_input = "/home/user/folder/".repeat(12);
+            app.file_dialog_message = "Permission denied. ".repeat(9);
+        });
+        add("browse", &|app| {
+            app.show_file_dialog(false);
+            app.open_file_browser();
+            app.browser_entries = entries();
+        });
+        add("save browse", &|app| {
+            app.show_file_dialog(true);
+            app.open_file_browser();
+            app.browser_entries = entries();
+            app.browser_filename = "long-name-".repeat(12);
+        });
+        add("recent files", &|app| {
+            app.show_file_dialog(false);
+            app.open_file_browser();
+            app.browser_mode = crate::ui::popups::file_browser::BrowserMode::Recent;
+            app.browser_entries = entries()[..5].to_vec();
+        });
+        add("project recent", &|app| {
+            app.show_project_picker();
+            let state = app.project_picker.as_mut().unwrap();
+            state.mode = crate::ui::popups::project_folder::PickerMode::Recent;
+            state.entries = entries()[..5].to_vec();
+        });
+        add("project browse", &|app| {
+            app.show_project_picker();
+            let state = app.project_picker.as_mut().unwrap();
+            state.mode = crate::ui::popups::project_folder::PickerMode::Browse;
+            state.entries = entries();
+        });
+        add("spelling", &|app| {
+            app.spelling = Some(crate::ui::popups::spelling::SpellingState {
+                word: "teh".into(),
+                range: 0..3,
+                suggestions: vec!["the".into(), "ten".into()],
+                selected: 0,
+                button: 0,
+                focus: crate::ui::popups::spelling::SpellingFocus::List,
+                row_hover: None,
+                button_hover: None,
+            });
+        });
+        add("dictionary", &|app| {
+            app.open_dictionary();
+            app.dictionary.as_mut().unwrap().words = (0..40)
+                .map(|i| format!("{}{i}", "word".repeat(20)))
+                .collect();
+        });
+        add("renumber", &|app| {
+            app.open_basic_tool(BasicToolKind::Renumber)
+        });
+        add("compile", &|app| {
+            app.open_basic_tool(BasicToolKind::Compile);
+            app.basic_tool.as_mut().unwrap().notice = "Line 10 is not valid. ".repeat(6);
+        });
+        for (name, tab) in [
+            ("help shortcuts", HelpTab::Shortcuts),
+            ("help languages", HelpTab::Languages),
+            ("help about", HelpTab::About),
+        ] {
+            add(name, &|app| {
+                app.open_help();
+                app.help_tab = tab;
+            });
+        }
+        if idun {
+            add("idun colors", &|app| app.open_idun_colors());
+        } else {
+            add("themes", &|app| app.open_themes());
+            add("theme editor", &|app| {
+                app.open_themes();
+                themes_popup_start_edit(app, true);
+            });
+        }
+        out
+    }
+
+    fn draw(app: &mut App, w: u16, h: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| ui(f, app)).unwrap();
+        let buf = terminal.backend().buffer();
+        (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// Two blank columns inside the left border, or a `>` marker in them. Two
+    /// on the right too, where only a scrollbar may use the outer one.
+    #[test]
+    fn popup_text_keeps_the_same_distance_from_both_borders() {
+        for (idun, w, h) in [(false, 80, 24), (false, 130, 45), (true, 80, 24)] {
+            for (name, mut app) in popups(idun) {
+                let rows = draw(&mut app, w, h);
+                let corner = if idun { '+' } else { '┌' };
+                let top = rows.iter().position(|r| r.contains(corner)).unwrap();
+                let edge: Vec<char> = rows[top].chars().collect();
+                let left = edge.iter().position(|c| *c == corner).unwrap();
+                let end = if idun { '+' } else { '┐' };
+                let right = edge.iter().rposition(|c| *c == end).unwrap();
+                for row in &rows[top + 1..] {
+                    let cells: Vec<char> = row.chars().collect();
+                    if !"│|".contains(cells[left]) {
+                        break;
+                    }
+                    let lead: String = cells[left + 1..left + 3].iter().collect();
+                    assert!(["  ", "> ", " >"].contains(&&*lead), "{name}: {row}");
+                    assert_eq!(cells[right - 2], ' ', "{name}: {row}");
+                    assert!(" ↑↓█│|#+^v".contains(cells[right - 1]), "{name}: {row}");
+                }
+            }
+        }
     }
 }

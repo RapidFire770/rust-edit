@@ -1,7 +1,8 @@
 //! One-cell caret for single-line fields.
 //!
 //! The hardware cursor is the editor caret and is hidden while a popup or
-//! menu is open. Fields paint this cell instead.
+//! menu is open. Fields paint this cell instead. The popups that keep a field
+//! as a `String` and a caret (a char index) also edit and hit-test it here.
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
@@ -63,6 +64,90 @@ pub fn field_spans(
         spans.push(Span::styled(" ".to_string(), mark));
     }
     spans
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FieldBox {
+    pub x: u16,
+    pub y: u16,
+    pub width: usize,
+}
+
+pub fn caret_column(text: &str, caret: usize, width: usize) -> u16 {
+    let len = text.chars().count();
+    let caret = caret.min(len);
+    let width = width.max(1);
+    let scroll = field_scroll(caret, width);
+    caret.saturating_sub(scroll).min(width - 1) as u16
+}
+
+pub fn contains_field(field: FieldBox, x: u16, y: u16) -> bool {
+    y == field.y && x >= field.x && x < field.x.saturating_add(field.width.max(1) as u16)
+}
+
+pub fn caret_in_field(text: &str, caret: usize, field: FieldBox, x: u16) -> usize {
+    let len = text.chars().count();
+    let width = field.width.max(1);
+    let scroll = field_scroll(caret.min(len), width);
+    if x < field.x {
+        return scroll.min(len);
+    }
+    (scroll + (x - field.x) as usize).min(len)
+}
+
+pub fn fitted_notice(notice: &str, inner: usize, clip: char) -> String {
+    if inner == 0 || notice.is_empty() {
+        return String::new();
+    }
+    let count = notice.chars().count();
+    if count <= inner {
+        return notice.to_string();
+    }
+    let keep = inner - 1;
+    let mut out = String::from(clip);
+    out.extend(notice.chars().skip(count - keep));
+    out
+}
+
+fn byte_at(text: &str, caret: usize) -> usize {
+    text.chars().take(caret).map(|ch| ch.len_utf8()).sum()
+}
+
+pub fn insert_str(text: &mut String, caret: &mut usize, extra: &str) -> bool {
+    if extra.is_empty() {
+        return false;
+    }
+    let at = byte_at(text, *caret);
+    text.insert_str(at, extra);
+    *caret += extra.chars().count();
+    true
+}
+
+pub fn backspace_str(text: &mut String, caret: &mut usize) -> bool {
+    if *caret == 0 {
+        return false;
+    }
+    *caret -= 1;
+    let start = byte_at(text, *caret);
+    let Some(ch) = text[start..].chars().next() else {
+        return false;
+    };
+    text.replace_range(start..start + ch.len_utf8(), "");
+    true
+}
+
+pub fn delete_str(text: &mut String, caret: usize) -> bool {
+    let start = byte_at(text, caret);
+    let Some(ch) = text[start..].chars().next() else {
+        return false;
+    };
+    text.replace_range(start..start + ch.len_utf8(), "");
+    true
+}
+
+pub fn move_str(text: &str, caret: &mut usize, delta: i32) {
+    let len = text.chars().count() as i32;
+    *caret = (*caret as i32 + delta).clamp(0, len) as usize;
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 // Expandable project-folder tree. Listing comes from the file browser.
-// Paint and input live elsewhere. This module only reads directories.
+// Paint and input live elsewhere. This module only reads directories;
+// `project_files.rs` changes them.
 
 use std::collections::HashSet;
 use std::fs;
@@ -94,6 +95,27 @@ impl ProjectTree {
         let mut out = Vec::new();
         flatten_nodes(&self.nodes, 0, &mut out);
         out
+    }
+
+    /// Expand the folders above `path` so that its row is listed.
+    pub fn reveal(&mut self, path: &Path) {
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        let mut above: Vec<&Path> = parent
+            .ancestors()
+            .take_while(|dir| *dir != self.root)
+            .collect();
+        above.reverse();
+        for dir in above {
+            let closed = self
+                .flatten()
+                .iter()
+                .any(|row| row.path == dir && !row.expanded);
+            if closed {
+                self.toggle(dir);
+            }
+        }
     }
 
     pub fn toggle(&mut self, path: &Path) -> ExpandOutcome {

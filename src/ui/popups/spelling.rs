@@ -10,7 +10,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::button::{idun_button_line, ButtonRow};
+use crate::ui::button::{button_line, footer_popup_width, idun_button_line, ButtonRow};
+use crate::ui::layout::popup_lines;
 use crate::App;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,33 +53,28 @@ pub fn spelling_rect(area: Rect, suggestions: &[String], idun: bool) -> Rect {
         return area;
     }
     let rows = content_rows(suggestions.len());
-    let height = rows.saturating_add(4).min(area.height);
+    let height = rows.saturating_add(6).min(area.height);
     let longest = suggestions
         .iter()
         .map(|word| word.chars().count())
         .max()
         .unwrap_or(0)
         .max("No suggestions".chars().count());
-    let labels = footer_labels();
-    let footer = labels
-        .iter()
-        .map(|label| label.chars().count())
-        .sum::<usize>()
-        + 2
-        + 3 * labels.len().saturating_sub(1);
-    let inner = longest.saturating_add(4).max(footer).max(24);
-    let width = (inner as u16 + 2).clamp(42, 72).min(area.width.max(1));
+    let width = (longest as u16 + 6)
+        .max(footer_popup_width(&footer_labels()))
+        .min(72)
+        .min(area.width.max(1));
     let x = area.width.saturating_sub(width) / 2;
     let y = area.height.saturating_sub(height) / 2;
     Rect::new(x, y, width, height)
 }
 
 pub fn suggestion_ys(popup: Rect, count: usize) -> Vec<u16> {
-    (0..count).map(|index| popup.y + 1 + index as u16).collect()
+    (0..count).map(|index| popup.y + 2 + index as u16).collect()
 }
 
 pub fn footer_y(popup: Rect, count: usize) -> u16 {
-    popup.y + content_rows(count) + 2
+    popup.y + content_rows(count) + 3
 }
 
 pub fn hit_test(area: Rect, suggestions: &[String], x: u16, y: u16, idun: bool) -> SpellingHit {
@@ -92,9 +88,7 @@ pub fn hit_test(area: Rect, suggestions: &[String], x: u16, y: u16, idun: bool) 
     }
     if y == footer_y(popup, suggestions.len()) {
         let labels = footer_labels();
-        // The paragraph sits inside the border, so the button row starts one
-        // column in from the popup's left edge.
-        let ranges = ButtonRow::button_x_ranges(popup.x.saturating_add(1), &labels);
+        let ranges = ButtonRow::button_x_ranges(popup, &labels, idun);
         if let Some(index) = ranges
             .iter()
             .position(|(start, end)| x >= *start && x < *end)
@@ -115,13 +109,14 @@ pub fn hit_test(area: Rect, suggestions: &[String], x: u16, y: u16, idun: bool) 
 }
 
 fn title_for(word: &str, idun: bool) -> String {
-    let full = format!("Spelling: {word}");
+    let full = format!(" Spelling: {word} ");
     if full.chars().count() <= 32 {
         full
     } else {
         let clip = if idun { '>' } else { '…' };
         let mut short: String = full.chars().take(31).collect();
         short.push(clip);
+        short.push(' ');
         short
     }
 }
@@ -135,7 +130,7 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         .fg(Color::from(&theme.accent))
         .add_modifier(Modifier::BOLD);
     let dim = Style::default().fg(Color::from(&theme.editor_fg));
-    let mut lines = Vec::new();
+    let mut lines = vec![Line::from("")];
     if state.suggestions.is_empty() {
         lines.push(Line::from(Span::styled("  No suggestions", dim)));
     } else {
@@ -159,19 +154,10 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
         let sel = (state.focus == SpellingFocus::Buttons).then_some(state.button);
         idun_button_line(&labels, sel, theme)
     } else {
-        let mut spans = vec![Span::raw("  ")];
-        for (index, label) in labels.iter().enumerate() {
-            if index > 0 {
-                spans.push(Span::raw("   "));
-            }
-            let hovered = state.button_hover == Some(index);
-            let chosen = state.focus == SpellingFocus::Buttons
-                && state.button_hover.is_none()
-                && state.button == index;
-            let style = if hovered || chosen { accent } else { dim };
-            spans.push(Span::styled(*label, style));
-        }
-        Line::from(spans)
+        let active = state
+            .button_hover
+            .or((state.focus == SpellingFocus::Buttons).then_some(state.button));
+        button_line(&labels, active, popup.width, theme)
     };
     lines.push(footer);
 
@@ -182,9 +168,9 @@ pub fn render(f: &mut Frame, area: Rect, theme: &Theme, app: &App) {
     if app.idun {
         block = block.border_set(crate::idun::ASCII_BORDER);
     }
-    let para = Paragraph::new(lines).block(block).style(dim);
     f.render_widget(Clear, popup);
-    f.render_widget(para, popup);
+    f.render_widget(block, popup);
+    f.render_widget(Paragraph::new(lines).style(dim), popup_lines(popup));
 }
 
 #[cfg(test)]
